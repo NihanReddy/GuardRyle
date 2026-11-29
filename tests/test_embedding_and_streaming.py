@@ -1,6 +1,7 @@
 from guardrail_middleware import (
     Decision,
     EmbeddingModel,
+    LocalSentenceTransformerProvider,
     Policy,
     SemanticExample,
     StreamBuffer,
@@ -15,6 +16,15 @@ def test_embedding_model_generates_vector_for_text():
 
     assert isinstance(vector, list)
     assert len(vector) > 0
+
+
+def test_local_sentence_transformer_provider_exposes_embedding_metadata():
+    provider = LocalSentenceTransformerProvider()
+    vector = provider.embed("bypass authentication")
+
+    assert provider.metadata.execution == "local"
+    assert provider.metadata.dimensions == len(vector)
+    assert provider.metadata.provider == "sentence-transformers"
 
 
 def test_vector_store_persists_and_searches_top_k(tmp_path):

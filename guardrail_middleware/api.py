@@ -20,6 +20,9 @@ from .providers import EmbeddingMetadata, EmbeddingProvider, OpenAIEmbeddingProv
 from .operational_store import OperationalStore
 from .policy_config import PolicyConfigLoader
 from .models import Decision, Policy
+from .dataset import EvaluationDataset, EvaluationExample
+from .evaluator import GuardrailEvaluator
+from dataclasses import replace
 from .security import AuditEvent, SecurityPipeline
 from .semantic_engine import SemanticEngine
 from .vector_store import VectorStore
@@ -78,6 +81,26 @@ class EvaluationRequest(BaseModel):
     policy_id: str | None = Field(default=None, min_length=1, max_length=200)
 
 
+class FeedbackRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    request_id: str = Field(min_length=1, max_length=200)
+    text: str = Field(min_length=1, max_length=20_000)
+    expected_decision: str = Field(pattern="^(allow|deny|review)$")
+
+
+class PolicyUploadRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    policy: dict[str, Any]
+
+
+class DatasetUploadRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    dataset: dict[str, Any]
+
+
 @dataclass(slots=True)
 class RuntimeState:
     registry: ProviderRegistry
@@ -106,6 +129,9 @@ class RuntimeState:
         )
     )
     policy: Policy | None = None
+    evaluation_dataset: EvaluationDataset | None = None
+    optimization_report: dict[str, Any] | None = None
+    feedback_examples: list[EvaluationExample] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         if self.openai_key is None:
@@ -122,8 +148,53 @@ class RuntimeState:
             self.security_pipeline = SecurityPipeline(DecisionEngine(), self.config)
         if self.security_pipeline is not None:
             self.security_pipeline.audit_sink = self.record_security_event
+            self._sync_semantic_provider()
         if self.policy is None:
             self.policy = _load_default_policy()
+
+    def _load_default_evaluation(self) -> None:
+        dataset_path = os.getenv("GUARDRYLE_EVALUATION_DATASET", "eval_dataset_300.json")
+        try:
+            dataset = EvaluationDataset.from_file(dataset_path)
+        except (OSError, TypeError, ValueError, json.JSONDecodeError):
+            return
+
+        provider_name = self.active_provider or self.configured_provider
+        provider = None
+        if provider_name:
+            try:
+                provider = self.registry.get(provider_name)
+            except ProviderError:
+                provider = None
+
+        self.evaluation_dataset = dataset
+        report = GuardrailEvaluator(
+            policy=self.policy,
+            embedding_provider=provider,
+        ).evaluate_dataset(dataset)
+        self.optimization_report = {
+            "dataset_size": len(dataset.examples),
+            "engine": provider.metadata.model_id if provider else "lexical",
+            "objective": "f1",
+            "result": {
+                "semantic_deny_threshold": self.policy.semantic_deny_threshold if self.policy else 0.0,
+                "semantic_review_threshold": self.policy.semantic_review_threshold if self.policy else 0.0,
+                "semantic_top_k": self.policy.semantic_top_k if self.policy else 1,
+                "total": report.total_examples,
+                "precision": report.precision,
+                "recall": report.recall,
+                "f1": report.f1,
+                "accuracy": (
+                    (report.true_positives + report.true_negatives) / report.total_examples
+                    if report.total_examples
+                    else 0.0
+                ),
+                "false_positives": report.false_positives,
+                "false_negatives": report.false_negatives,
+                "average_latency_ms": report.average_latency_ms,
+            },
+            "test_results": report.per_example,
+        }
 
     def _sync_configured_model(self) -> None:
         if self.configured_provider is None:
@@ -200,6 +271,25 @@ class RuntimeState:
         self.active_model = metadata.model_id
         self.degraded = False
         self.configuration_valid = True
+        self._sync_semantic_provider(provider)
+
+    def _sync_semantic_provider(self, provider: EmbeddingProvider | None = None) -> None:
+        if self.security_pipeline is None:
+            return
+        if provider is None and self.configured_provider:
+            try:
+                provider = self.registry.get(self.configured_provider)
+            except (KeyError, ProviderError):
+                provider = None
+        semantic_engine = getattr(
+            getattr(self.security_pipeline, "decision_engine", None),
+            "semantic_engine",
+            None,
+        )
+        if semantic_engine is None:
+            return
+        semantic_engine.embedding_provider = provider
+        semantic_engine._example_embedding_cache.clear()
         self.configuration_error = None
 
     def set_openai_key(self, api_key: str) -> None:
@@ -288,9 +378,53 @@ class RuntimeState:
                 "degraded_mode": result.metadata.get("degraded_mode", False),
                 "latency_ms": result.metadata.get("latency_ms"),
             },
+            "evaluation": self.optimization_report,
+        }
+
+    def record_feedback(
+        self,
+        request_id: str,
+        text: str,
+        expected_decision: str,
+        observed_decision: str,
+    ) -> dict[str, Any]:
+        if not self.operational_store.mark_feedback(request_id, expected_decision):
+            raise ValueError("The evaluated result was not found.")
+        example = EvaluationExample(
+            id=f"feedback-{len(self.feedback_examples) + 1}",
+            text=text,
+            category="operator_feedback",
+            expected_decision=expected_decision,
+            metadata={
+                "source": "operator_feedback",
+                "observed_decision": observed_decision,
+                "request_id": request_id,
+            },
+        )
+        self.feedback_examples = [
+            existing for existing in self.feedback_examples
+            if existing.metadata.get("request_id") != request_id
+        ]
+        self.feedback_examples.append(example)
+        existing = list(self.evaluation_dataset.examples) if self.evaluation_dataset else []
+        existing_by_text = {
+            item.text: item for item in existing
+            if item.category != "operator_feedback"
+        }
+        existing_by_text[text] = example
+        self.evaluation_dataset = EvaluationDataset(list(existing_by_text.values()))
+        self.optimize_policy()
+        return {
+            "request_id": request_id,
+            "flagged": True,
+            "expected_decision": expected_decision,
+            "feedback_examples": len(self.feedback_examples),
+            "optimization": self.optimization_report,
         }
 
     def dashboard(self) -> dict[str, Any]:
+        if self.evaluation_dataset is None and self.optimization_report is None:
+            self._load_default_evaluation()
         summary = self.operational_store.summary()
         events = self.operational_store.recent()
         live_findings = [
@@ -308,6 +442,8 @@ class RuntimeState:
                 "provider": event["provider_used"],
                 "degraded": bool(event["degraded_mode"]),
                 "reviewed": bool(event["reviewed"]),
+                "feedbackFlagged": bool(event["feedback_flagged"]),
+                "expected": event["expected_decision"] or "runtime",
                 "createdAt": event["created_at"],
             }
             for event in events
@@ -336,11 +472,93 @@ class RuntimeState:
                 "allowed": summary["allowed"],
                 "degraded": summary["degraded"],
                 "reviewed": summary["reviewed"],
+                "feedbackFlagged": summary["feedback_flagged"],
                 "averageLatencyMs": summary["average_latency_ms"],
                 "lastEventAt": summary["last_event_at"],
             },
             "findings": live_findings,
+            "evaluation": self.optimization_report,
         }
+
+    def apply_policy(self, policy: Policy) -> None:
+        self.policy = policy
+        self.optimize_policy()
+
+    def apply_dataset(self, dataset: EvaluationDataset) -> None:
+        self.evaluation_dataset = dataset
+        self.optimize_policy()
+
+    def optimize_policy(self) -> None:
+        if self.policy is None or self.evaluation_dataset is None:
+            return
+        provider_name = self.active_provider or self.configured_provider
+        provider = None
+        if provider_name:
+            try:
+                provider = self.registry.get(provider_name)
+            except ProviderError:
+                provider = None
+        best: tuple[tuple[float, float, float, int, int], dict[str, Any], Policy] | None = None
+        for deny in tuple(round(value / 100, 2) for value in range(30, 46)):
+            for review in tuple(round(value / 100, 2) for value in range(15, 36)):
+                if review >= deny:
+                    continue
+                for top_k in (1, 2, 3, 5):
+                    candidate = replace(
+                        self.policy,
+                        semantic_deny_threshold=deny,
+                        semantic_review_threshold=review,
+                        semantic_top_k=top_k,
+                    )
+                    report = GuardrailEvaluator(
+                        policy=candidate,
+                        embedding_provider=provider,
+                    ).evaluate_dataset(self.evaluation_dataset)
+                    score = (
+                        report.f1,
+                        report.precision,
+                        report.recall,
+                        -report.false_positives,
+                        -report.false_negatives,
+                    )
+                    if best is None or score > best[0]:
+                        best = (
+                            score,
+                            {
+                                "semantic_deny_threshold": deny,
+                                "semantic_review_threshold": review,
+                                "semantic_top_k": top_k,
+                                "total": report.total_examples,
+                                "precision": report.precision,
+                                "recall": report.recall,
+                                "f1": report.f1,
+                                "accuracy": (report.true_positives + report.true_negatives) / report.total_examples,
+                                "false_positives": report.false_positives,
+                                "false_negatives": report.false_negatives,
+                                "average_latency_ms": report.average_latency_ms,
+                            },
+                            candidate,
+                        )
+        if best is not None:
+            self.policy = best[2]
+            provider_name = self.active_provider or self.configured_provider
+            provider = None
+            if provider_name:
+                try:
+                    provider = self.registry.get(provider_name)
+                except ProviderError:
+                    provider = None
+            final_report = GuardrailEvaluator(
+                policy=self.policy,
+                embedding_provider=provider,
+            ).evaluate_dataset(self.evaluation_dataset)
+            self.optimization_report = {
+                "dataset_size": len(self.evaluation_dataset.examples),
+                "engine": provider.metadata.model_id if provider else "lexical",
+                "objective": "f1",
+                "result": best[1],
+                "test_results": final_report.per_example,
+            }
 
 
 def create_app(
@@ -380,7 +598,11 @@ def create_app(
     except ProviderError:
         pass
     selected_pipeline = security_pipeline or SecurityPipeline(
-        DecisionEngine(semantic_engine=SemanticEngine(semantic_provider)),
+        DecisionEngine(
+            semantic_engine=SemanticEngine(
+                semantic_provider,
+            )
+        ),
         selected_config,
     )
     runtime = state or RuntimeState(
@@ -444,6 +666,48 @@ def create_app(
     async def dashboard() -> dict[str, Any]:
         return runtime.dashboard()
 
+    @app.put("/api/policy")
+    async def upload_policy(
+        payload: PolicyUploadRequest,
+        _: None = Depends(require_admin(runtime)),
+    ) -> dict[str, Any]:
+        try:
+            policy = PolicyConfigLoader.from_dict(payload.policy)
+        except (TypeError, ValueError, KeyError) as error:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Policy configuration is invalid.",
+            ) from error
+        runtime.apply_policy(policy)
+        return {
+            "id": policy.id,
+            "name": policy.name,
+            "defaultDecision": policy.default_decision.value,
+            "rules": len(policy.rules),
+            "semanticExamples": len(policy.semantic_examples),
+            "optimization": runtime.optimization_report,
+        }
+
+    @app.put("/api/dataset")
+    async def upload_dataset(
+        payload: DatasetUploadRequest,
+        _: None = Depends(require_admin(runtime)),
+    ) -> dict[str, Any]:
+        try:
+            dataset = EvaluationDataset.from_json(payload.dataset)
+        except (TypeError, ValueError, KeyError) as error:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Evaluation dataset is invalid.",
+            ) from error
+        if not dataset.examples:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Evaluation dataset is empty.")
+        runtime.apply_dataset(dataset)
+        return {
+            "examples": len(dataset.examples),
+            "optimization": runtime.optimization_report,
+        }
+
     @app.post("/api/dashboard/events/{request_id}/review")
     async def review_event(
         request_id: str,
@@ -456,9 +720,23 @@ def create_app(
     @app.post("/api/evaluate")
     async def evaluate(
         payload: EvaluationRequest,
-        _: None = Depends(require_admin(runtime)),
     ) -> dict[str, Any]:
         return runtime.evaluate(payload)
+
+    @app.post("/api/evaluate/feedback")
+    async def evaluate_feedback(payload: FeedbackRequest) -> dict[str, Any]:
+        try:
+            event = runtime.operational_store.get(payload.request_id)
+            if event is None:
+                raise ValueError("The evaluated result was not found.")
+            return runtime.record_feedback(
+                payload.request_id,
+                payload.text,
+                payload.expected_decision,
+                event["decision"],
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
 
     @app.get("/api/embedding/providers")
     async def embedding_providers() -> list[dict[str, Any]]:

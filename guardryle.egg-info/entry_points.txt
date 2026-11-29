@@ -1,0 +1,2 @@
+[console_scripts]
+guardryle-benchmark = guardrail_middleware.benchmark:main

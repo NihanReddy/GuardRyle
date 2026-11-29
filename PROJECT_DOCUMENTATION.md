@@ -198,6 +198,7 @@ Useful endpoints:
 | GET | `/api/embedding/status` | Shows configured and active provider status. |
 | GET | `/api/embedding/providers` | Lists safe provider details. |
 | GET | `/api/dashboard` | Returns live runtime counts, policy data, latency, and recent sanitized events. |
+| PUT | `/api/policy` | Validates and activates a JSON policy at runtime; requires the admin token. |
 | POST | `/api/dashboard/events/{request_id}/review` | Marks a runtime event reviewed; requires the admin token. |
 | PUT | `/api/embedding/config` | Selects a registered provider/model. |
 

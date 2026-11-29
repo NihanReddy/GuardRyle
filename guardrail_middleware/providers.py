@@ -5,6 +5,8 @@ from typing import Protocol, Sequence
 
 from openai import OpenAI
 
+from .embedding_model import EmbeddingModel
+
 
 class ProviderError(RuntimeError):
     """Raised when an embedding provider cannot complete a required check."""
@@ -61,6 +63,41 @@ class OpenAIEmbeddingProvider:
         vector = [float(value) for value in response.data[0].embedding]
         if len(vector) != self._metadata.dimensions:
             raise ProviderError("OpenAI returned unexpected embedding dimensions.")
+        return vector
+
+
+class LocalSentenceTransformerProvider:
+    """Lazy local sentence-transformer provider with an explicit lexical fallback."""
+
+    def __init__(self, model_id: str = "sentence-transformers/all-MiniLM-L6-v2"):
+        self._model = EmbeddingModel(model_id)
+        self._cache: dict[str, list[float]] = {}
+        self._metadata = EmbeddingMetadata(
+            provider="sentence-transformers",
+            model_id=model_id,
+            dimensions=self._model.dimension,
+            execution="local",
+        )
+
+    @property
+    def metadata(self) -> EmbeddingMetadata:
+        return self._metadata
+
+    def embed(self, text: str) -> list[float]:
+        cached = self._cache.get(text)
+        if cached is not None:
+            return cached
+        vector = self._model.embed(text)
+        self._cache[text] = vector
+        if len(vector) != self._metadata.dimensions:
+            self._metadata = EmbeddingMetadata(
+                provider=self._metadata.provider,
+                model_id=self._metadata.model_id,
+                dimensions=len(vector),
+                execution=self._metadata.execution,
+                metric=self._metadata.metric,
+                normalized=self._metadata.normalized,
+            )
         return vector
 
 

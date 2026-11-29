@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from sentence_transformers import SentenceTransformer
@@ -13,6 +13,12 @@ class EmbeddingModel:
         self.model_name = model_name
         self._model: "SentenceTransformer | None" = None
         self._fallback_dimension = 384
+
+    @property
+    def dimension(self) -> int:
+        if self._model is not None:
+            return int(self._model.get_sentence_embedding_dimension())
+        return self._fallback_dimension
 
     def _load_model(self) -> "SentenceTransformer":
         if self._model is None:

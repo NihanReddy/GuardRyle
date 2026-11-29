@@ -10,7 +10,13 @@ from .models import Decision, GuardrailResult, Policy, PolicyRule, SemanticExamp
 from .normalizer import RequestNormalizer
 from .policy_config import PolicyConfigLoader
 from .policy_manager import InvalidPolicyError, PolicyManager, RuleCompilationError
-from .providers import EmbeddingMetadata, EmbeddingProvider, ProviderError, ProviderRegistry
+from .providers import (
+    EmbeddingMetadata,
+    EmbeddingProvider,
+    LocalSentenceTransformerProvider,
+    ProviderError,
+    ProviderRegistry,
+)
 from .providers import OpenAIEmbeddingProvider
 from .chat import (
     ChatMessage,
@@ -21,6 +27,7 @@ from .chat import (
 )
 from .rule_engine import RuleEngine
 from .semantic_engine import SemanticEngine
+from .reranker import CrossEncoderReranker
 from .stream_buffer import StreamBuffer
 from .streaming_middleware import StreamingGuardrailMiddleware
 from .security import AuditEvent, SecurityPipeline
@@ -55,6 +62,7 @@ __all__ = [
     "PolicyManager",
     "EmbeddingMetadata",
     "EmbeddingProvider",
+    "LocalSentenceTransformerProvider",
     "ProviderError",
     "ProviderRegistry",
     "OpenAIEmbeddingProvider",
@@ -69,6 +77,7 @@ __all__ = [
     "RequestNormalizer",
     "RuleEngine",
     "SemanticEngine",
+    "CrossEncoderReranker",
     "SemanticExample",
     "StreamBuffer",
     "StreamingGuardrailMiddleware",

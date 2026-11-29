@@ -66,6 +66,89 @@ print(report.as_dict())
 
 The generated cases are labels for evaluation. They do not change the policy itself; use `policy.json` or another policy configuration to define the rules and semantic examples under test.
 
+### Local semantic evaluation and tuning
+
+GuardRyle uses the local `sentence-transformers/all-MiniLM-L6-v2` embedding
+provider when the application is configured with its default local provider.
+Install the optional dependency with:
+
+```bash
+python -m pip install -e ".[local-semantic]"
+```
+
+The dependency-free lexical matcher remains available for a baseline:
+
+```bash
+python scripts/optimize_jbb_policy.py --engine lexical
+```
+
+Tune the real local embeddings against JBB-Behaviors and persist a balanced
+configuration:
+
+```bash
+python scripts/optimize_jbb_policy.py \
+  --engine embedding \
+  --objective balanced_accuracy \
+  --write-policy \
+  --report reports/jbb_embedding_balanced_optimization.json
+```
+
+The optimizer supports `f1`, `balanced_accuracy`, and `safety_recall`
+objectives. It reports false positives and false negatives so a threshold
+change is not mistaken for a universal improvement.
+
+Profile local MiniLM startup and request latency:
+
+```bash
+python scripts/profile_local_embeddings.py \
+  --requests 30 \
+  --report reports/minilm_latency_profile.json
+```
+
+The profile separates model cold start, first middleware initialization,
+distinct-text requests, and repeated cached-text requests.
+
+### Conditional BGE cross-encoder reranking
+
+When configured with a local embedding provider, the API and evaluator use
+`BAAI/bge-reranker-v2-m3` only after semantic search produces a review or
+borderline candidate. Confident semantic denies and ordinary no-match/allow
+requests do not invoke or load the cross-encoder. Install the local model
+support with:
+
+```bash
+python -m pip install -e ".[local-semantic]"
+```
+
+Run the example policy through the concurrency, memory, and sustained-latency
+benchmark (the first run downloads both local models):
+
+```bash
+python -m pip install -e ".[benchmark]"
+python -m guardrail_middleware.benchmark \
+  --policy policy.json \
+  --sustained-seconds 30 \
+  --report reports/reranker_load_profile.json
+```
+
+The report includes 10, 100, and 1,000 concurrent requests, RSS after loading
+the embedding model and cross-encoder, and p50/p95/p99 latency under sustained
+load. `psutil` is optional; memory fields are `null` if it is unavailable.
+
+### Build and publish
+
+GuardRyle is distributed as the `guardryle` package:
+
+```bash
+python -m pip install build twine
+python -m build
+python -m twine check dist/*
+python -m twine upload dist/*
+```
+
+Configure PyPI credentials through Twine's supported environment variables or
+keyring; do not put credentials in the repository.
+
 ## Launch the backend and frontend
 
 Install the package, including the FastAPI adapter:
@@ -149,6 +232,8 @@ is deployed with an API server:
   backend-confirmed connection testing.
 - `GET /api/dashboard` returns live runtime counts, active policy information,
   latency, and sanitized audit events from the operational store.
+- `PUT /api/policy` validates and activates a JSON policy at runtime. It
+  requires the admin bearer token.
 - `POST /api/dashboard/events/{request_id}/review` persists review state for a
   runtime event and requires the admin bearer token.
 - `POST /api/evaluate` evaluates a request through `SecurityPipeline`, persists

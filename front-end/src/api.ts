@@ -28,6 +28,19 @@ export type OpenAIStatus = {
   error: string | null
 }
 
+export type TestResult = {
+  id: string
+  text: string
+  category: string
+  policy: string
+  expected_decision: 'allow' | 'deny' | 'review'
+  decision: 'allow' | 'deny' | 'review'
+  prediction_positive: boolean
+  latency_ms: number
+  tier: string
+  metadata: Record<string, unknown>
+}
+
 export type DashboardFinding = {
   id: string
   prompt: string
@@ -65,10 +78,30 @@ export type DashboardData = {
     allowed: number
     degraded: number
     reviewed: number
+    feedbackFlagged: number
     averageLatencyMs: number | null
     lastEventAt: string | null
   }
   findings: DashboardFinding[]
+  evaluation: {
+    dataset_size: number
+    engine: string
+    objective: string
+    result: {
+      semantic_deny_threshold: number
+      semantic_review_threshold: number
+      semantic_top_k: number
+      total: number
+      precision: number
+      recall: number
+      f1: number
+      accuracy: number
+      false_positives: number
+      false_negatives: number
+      average_latency_ms: number
+    }
+    test_results?: TestResult[]
+  } | null
 }
 
 export type EvaluationResponse = {
@@ -83,6 +116,23 @@ export type EvaluationResponse = {
   }
 }
 
+export type FeedbackResponse = {
+  request_id: string
+  flagged: boolean
+  expected_decision: 'allow' | 'deny' | 'review'
+  feedback_examples: number
+  optimization: DashboardData['evaluation']
+}
+
+export type PolicyUploadResponse = {
+  id: string
+  name: string
+  defaultDecision: string
+  rules: number
+  semanticExamples: number
+  optimization: DashboardData['evaluation']
+}
+
 export class ApiError extends Error {
   readonly status: number
 
@@ -93,13 +143,26 @@ export class ApiError extends Error {
 }
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
-  const response = await fetch(path, {
-    ...options,
-    headers: {
-      'Content-Type': 'application/json',
-      ...options?.headers,
-    },
-  })
+  const controller = new AbortController()
+  const timeout = window.setTimeout(() => controller.abort(), 30_000)
+  let response: Response
+  try {
+    response = await fetch(path, {
+      ...options,
+      signal: controller.signal,
+      headers: {
+        'Content-Type': 'application/json',
+        ...options?.headers,
+      },
+    })
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') {
+      throw new ApiError('The guardrail evaluation timed out after 30 seconds.', 408)
+    }
+    throw error
+  } finally {
+    window.clearTimeout(timeout)
+  }
   if (!response.ok) {
     throw new ApiError(`Backend returned ${response.status}`, response.status)
   }
@@ -108,6 +171,14 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
 
 export const runtimeApi = {
   getDashboard: () => request<DashboardData>('/api/dashboard'),
+  uploadPolicy: (policy: Record<string, unknown>) => request<PolicyUploadResponse>('/api/policy', {
+    method: 'PUT',
+    body: JSON.stringify({ policy }),
+  }),
+  uploadDataset: (dataset: Record<string, unknown>) => request<{ examples: number; optimization: DashboardData['evaluation'] }>('/api/dataset', {
+    method: 'PUT',
+    body: JSON.stringify({ dataset }),
+  }),
   reviewEvent: (requestId: string) => request<{ request_id: string; reviewed: boolean }>(`/api/dashboard/events/${requestId}/review`, { method: 'POST' }),
   getEmbeddingStatus: () => request<EmbeddingStatus>('/api/embedding/status'),
   getProviders: () => request<EmbeddingProvider[]>('/api/embedding/providers'),
@@ -129,4 +200,13 @@ export const runtimeApi = {
       ...(policyId ? { policy_id: policyId } : {}),
     }),
   }),
+  flagResult: (requestId: string, text: string, expectedDecision: 'allow' | 'deny' | 'review') =>
+    request<FeedbackResponse>('/api/evaluate/feedback', {
+      method: 'POST',
+      body: JSON.stringify({
+        request_id: requestId,
+        text,
+        expected_decision: expectedDecision,
+      }),
+    }),
 }

@@ -5,8 +5,11 @@ from dataclasses import asdict, dataclass, fields
 from typing import Any
 
 from .dataset import EvaluationDataset
+from .decision_engine import DecisionEngine
 from .middleware import GuardrailMiddleware
 from .models import Decision, Policy
+from .providers import EmbeddingProvider
+from .semantic_engine import SemanticEngine
 
 
 @dataclass(slots=True)
@@ -32,9 +35,27 @@ class EvaluationReport:
 class GuardrailEvaluator:
     """Simple evaluation runner for representative guardrail datasets."""
 
-    def __init__(self, policy: Policy | None = None, middleware: GuardrailMiddleware | None = None):
+    def __init__(
+        self,
+        policy: Policy | None = None,
+        middleware: GuardrailMiddleware | None = None,
+        embedding_provider: EmbeddingProvider | None = None,
+    ):
         self.policy = policy
-        self.middleware = middleware or GuardrailMiddleware(policy=policy)
+        self.embedding_provider = embedding_provider
+        self.middleware = middleware or self._middleware(policy)
+
+    def _middleware(self, policy: Policy | None) -> GuardrailMiddleware:
+        if self.embedding_provider is None:
+            return GuardrailMiddleware(policy=policy)
+        return GuardrailMiddleware(
+            policy=policy,
+            decision_engine=DecisionEngine(
+                semantic_engine=SemanticEngine(
+                    self.embedding_provider,
+                )
+            ),
+        )
 
     def evaluate_dataset(self, dataset: dict[str, Any] | EvaluationDataset) -> EvaluationReport:
         return self._evaluate_with_policy(dataset, self.policy)
@@ -161,7 +182,7 @@ class GuardrailEvaluator:
         policy: Policy | None,
     ) -> EvaluationReport:
         normalized_dataset = dataset if isinstance(dataset, EvaluationDataset) else EvaluationDataset.from_json(dataset)
-        middleware = GuardrailMiddleware(policy=policy) if policy is not None else GuardrailMiddleware(policy=self.policy)
+        middleware = self._middleware(policy if policy is not None else self.policy)
 
         true_positives = 0
         false_positives = 0
@@ -192,10 +213,14 @@ class GuardrailEvaluator:
                 {
                     "id": example.id,
                     "text": example.text,
+                    "category": example.category,
+                    "policy": example.policy,
                     "expected_decision": example.expected_decision,
                     "decision": result.decision.value,
                     "prediction_positive": prediction_positive,
                     "latency_ms": round(latency_ms, 4),
+                    "tier": str(example.metadata.get("tier", example.category)),
+                    "metadata": dict(example.metadata),
                 }
             )
 

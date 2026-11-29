@@ -86,6 +86,18 @@ def optimize_thresholds(
             semantic_deny_threshold=deny_threshold,
             semantic_review_threshold=review_threshold,
             semantic_top_k=top_k,
+            semantic_chunk_size=policy.semantic_chunk_size,
+            semantic_chunk_overlap=policy.semantic_chunk_overlap,
+            semantic_contrast_alpha=policy.semantic_contrast_alpha,
+            semantic_category_thresholds=policy.semantic_category_thresholds,
+            semantic_hard_negative_examples=policy.semantic_hard_negative_examples,
+            core_intent_templates=policy.core_intent_templates,
+            semantic_core_intent_templates=policy.semantic_core_intent_templates,
+            category_thresholds=policy.category_thresholds,
+            hard_negative_examples=policy.hard_negative_examples,
+            contrast_alpha=policy.contrast_alpha,
+            chunk_size=policy.chunk_size,
+            chunk_overlap=policy.chunk_overlap,
             fuzzy_threshold=policy.fuzzy_threshold,
         )
         report = GuardrailEvaluator(policy=candidate).evaluate_dataset(dataset)

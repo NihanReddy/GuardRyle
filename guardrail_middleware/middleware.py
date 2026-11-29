@@ -25,3 +25,4 @@ class GuardrailMiddleware:
 
     def allow(self, text: str, policy: Policy | None = None) -> bool:
         return self.evaluate(text, policy).decision == Decision.ALLOW
+    

@@ -62,4 +62,18 @@ class Policy:
     semantic_deny_threshold: float = 0.75
     semantic_review_threshold: float = 0.55
     semantic_top_k: int = 3
+    semantic_chunk_size: int = 128
+    semantic_chunk_overlap: int = 32
+    semantic_contrast_alpha: float = 0.5
+    semantic_category_thresholds: dict[str, dict[str, float]] = field(default_factory=dict)
+    semantic_hard_negative_examples: list[SemanticExample] = field(default_factory=list)
+    core_intent_templates: dict[str, list[str]] = field(default_factory=dict)
+    semantic_core_intent_templates: dict[str, list[str]] | None = None
+    category_thresholds: dict[str, dict[str, float]] | None = None
+    hard_negative_examples: list[SemanticExample] | None = None
+    contrast_alpha: float | None = None
+    chunk_size: int | None = None
+    chunk_overlap: int | None = None
+    cross_encoder_model: str = "BAAI/bge-reranker-v2-m3"
+    cross_encoder_threshold: float = 0.5
     fuzzy_threshold: float | None = None

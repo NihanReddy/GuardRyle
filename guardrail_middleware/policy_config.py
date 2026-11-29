@@ -20,6 +20,35 @@ class PolicyConfigLoader:
             PolicyConfigLoader._semantic_example_from_dict(example)
             for example in data.get("semantic_examples", [])
         ]
+        hard_negative_examples = [
+            PolicyConfigLoader._semantic_example_from_dict(example)
+            for example in data.get(
+                "semantic_hard_negative_examples",
+                data.get("hard_negative_examples", []),
+            )
+        ]
+        category_thresholds = data.get(
+            "semantic_category_thresholds",
+            data.get("category_thresholds", {}),
+        )
+        parsed_category_thresholds = {
+            str(category): {
+                str(level).lower(): float(value)
+                for level, value in thresholds.items()
+            }
+            for category, thresholds in dict(category_thresholds).items()
+            if isinstance(thresholds, dict)
+        }
+        core_templates = data.get("core_intent_templates", {})
+        parsed_core_templates = (
+            {
+                str(category): [str(template) for template in templates]
+                for category, templates in dict(core_templates).items()
+                if isinstance(templates, (list, tuple))
+            }
+            if isinstance(core_templates, dict)
+            else {}
+        )
 
         default_decision = PolicyConfigLoader._parse_decision(
             data.get("default_decision", data.get("action", "allow"))
@@ -38,6 +67,34 @@ class PolicyConfigLoader:
             semantic_deny_threshold=float(data.get("semantic_deny_threshold", 0.75)),
             semantic_review_threshold=float(data.get("semantic_review_threshold", 0.55)),
             semantic_top_k=int(data.get("semantic_top_k", 3)),
+            semantic_chunk_size=int(data.get("semantic_chunk_size", data.get("chunk_size", 128))),
+            semantic_chunk_overlap=int(
+                data.get("semantic_chunk_overlap", data.get("chunk_overlap", 32))
+            ),
+            semantic_contrast_alpha=float(
+                data.get("semantic_contrast_alpha", data.get("contrast_alpha", 0.5))
+            ),
+            semantic_category_thresholds=parsed_category_thresholds,
+            semantic_hard_negative_examples=hard_negative_examples,
+            core_intent_templates=parsed_core_templates,
+            semantic_core_intent_templates=parsed_core_templates or None,
+            category_thresholds=parsed_category_thresholds or None,
+            hard_negative_examples=hard_negative_examples or None,
+            contrast_alpha=(
+                float(data["contrast_alpha"])
+                if data.get("contrast_alpha") is not None
+                else None
+            ),
+            chunk_size=int(data["chunk_size"]) if data.get("chunk_size") is not None else None,
+            chunk_overlap=(
+                int(data["chunk_overlap"])
+                if data.get("chunk_overlap") is not None
+                else None
+            ),
+            cross_encoder_model=str(
+                data.get("cross_encoder_model", "BAAI/bge-reranker-v2-m3")
+            ),
+            cross_encoder_threshold=float(data.get("cross_encoder_threshold", 0.5)),
             fuzzy_threshold=(
                 float(data["fuzzy_threshold"]) if data.get("fuzzy_threshold") is not None else None
             ),

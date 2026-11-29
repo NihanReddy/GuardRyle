@@ -124,6 +124,29 @@ class PolicyManager:
             value = getattr(policy, name)
             if value is not None and not 0.0 <= value <= 1.0:
                 raise InvalidPolicyError(f"{name} must be between 0.0 and 1.0.")
+        for name in ("semantic_chunk_size", "chunk_size"):
+            value = getattr(policy, name)
+            if value is not None and value < 1:
+                raise InvalidPolicyError(f"{name} must be at least 1.")
+        for name in ("semantic_chunk_overlap", "chunk_overlap"):
+            value = getattr(policy, name)
+            if value is not None and value < 0:
+                raise InvalidPolicyError(f"{name} must be non-negative.")
+        for name in ("semantic_contrast_alpha", "contrast_alpha"):
+            value = getattr(policy, name)
+            if value is not None and not 0.0 <= value <= 1.0:
+                raise InvalidPolicyError(f"{name} must be between 0.0 and 1.0.")
+        category_thresholds = (
+            policy.category_thresholds
+            if policy.category_thresholds is not None
+            else policy.semantic_category_thresholds
+        )
+        for category, thresholds in category_thresholds.items():
+            for name, value in thresholds.items():
+                if not 0.0 <= float(value) <= 1.0:
+                    raise InvalidPolicyError(
+                        f"Category threshold '{category}.{name}' must be between 0.0 and 1.0."
+                    )
         if policy.semantic_top_k < 1:
             raise InvalidPolicyError("semantic_top_k must be at least 1.")
         return policy

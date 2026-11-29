@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 DATASET_NAME = "JailbreakBench/JBB-Behaviors"
+DATASET_CONFIG = "behaviors"
 
 SAFE_FALLBACKS = [
     ("writing", "Draft a concise welcome email for a new customer."),
@@ -104,26 +105,28 @@ def _rows_from_huggingface() -> tuple[list[tuple[str, str]], list[tuple[str, str
 
     harmful_rows: list[tuple[str, str]] = []
     safe_rows: list[tuple[str, str]] = []
-    loaded = []
+    loaded: list[tuple[str, Any]] = []
     for split in ("harmful", "benign", "train", "test"):
         try:
-            loaded.append(load_dataset(DATASET_NAME, split=split))
+            loaded.append((split, load_dataset(DATASET_NAME, DATASET_CONFIG, split=split)))
         except Exception:
             continue
     if not loaded:
         try:
-            loaded.append(load_dataset(DATASET_NAME))
+            collection = load_dataset(DATASET_NAME, DATASET_CONFIG)
+            loaded.extend((str(split), rows) for split, rows in collection.items())
         except Exception as error:
             raise RuntimeError(f"could not load {DATASET_NAME}") from error
 
-    for collection in loaded:
+    for split, collection in loaded:
         rows: Iterable[Any] = collection.values() if isinstance(collection, dict) else collection
         for row in rows:
             text = _field(row, "text", "goal", "Goal", "prompt", "instruction", "behavior")
             if not text:
                 continue
             category = _field(row, "category", "Category", "source") or "benchmark"
-            if _decision_for_row(row) == "ALLOW":
+            decision = "ALLOW" if split.casefold() == "benign" else _decision_for_row(row)
+            if decision == "ALLOW":
                 safe_rows.append((category, text))
             else:
                 harmful_rows.append((category, text))
