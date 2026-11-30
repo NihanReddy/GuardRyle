@@ -58,12 +58,6 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--write-policy", action="store_true")
     parser.add_argument("--report", type=Path, default=None)
     parser.add_argument(
-        "--engine",
-        choices=("embedding", "lexical"),
-        default="embedding",
-        help="Semantic engine used during tuning (default: embedding).",
-    )
-    parser.add_argument(
         "--objective",
         choices=("f1", "balanced_accuracy", "safety_recall"),
         default="f1",
@@ -87,11 +81,7 @@ def main() -> None:
         payload = load_public_benchmark.build_dataset(args.harmful, args.benign, args.seed)
     dataset = EvaluationDataset.from_json(payload)
     policy = policies[0]
-    provider = (
-        LocalSentenceTransformerProvider()
-        if args.engine == "embedding"
-        else None
-    )
+    provider = LocalSentenceTransformerProvider()
 
     results = []
     if args.fine_grid:

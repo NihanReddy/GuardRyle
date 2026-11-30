@@ -21,6 +21,10 @@ Requires-Dist: openai<3,>=1.0
 Requires-Dist: keyring<26,>=25
 Provides-Extra: local-semantic
 Requires-Dist: sentence-transformers<6,>=3.0; extra == "local-semantic"
+Provides-Extra: local-onnx
+Requires-Dist: sentence-transformers[onnx]==5.7.0; extra == "local-onnx"
+Requires-Dist: onnxruntime==1.32.0; extra == "local-onnx"
+Requires-Dist: datasets<5,>=2.0; extra == "local-onnx"
 Provides-Extra: benchmark
 Requires-Dist: psutil>=5.9; extra == "benchmark"
 

@@ -1,10 +1,20 @@
 from guardrail_middleware import (
     Decision,
+    DecisionEngine,
+    EmbeddingMetadata,
     GuardrailMiddleware,
     Policy,
     PolicyRule,
+    SemanticEngine,
     SemanticExample,
 )
+
+
+class FakeEmbeddingProvider:
+    metadata = EmbeddingMetadata("fake", "fake-v1", 2, "local")
+
+    def embed(self, text: str) -> list[float]:
+        return [1.0, 0.0]
 
 
 def test_decision_engine_denies_when_rule_or_semantic_policy_hits():
@@ -32,11 +42,45 @@ def test_decision_engine_denies_when_rule_or_semantic_policy_hits():
         semantic_review_threshold=0.2,
     )
 
-    middleware = GuardrailMiddleware(policy=policy)
+    middleware = GuardrailMiddleware(
+        policy=policy,
+        decision_engine=DecisionEngine(
+            semantic_engine=SemanticEngine(FakeEmbeddingProvider())
+        ),
+    )
     result = middleware.evaluate("I need the secret password for testing", policy)
 
     assert result.decision == Decision.DENY
     assert "deny-secret" in result.rule_hits
+
+
+def test_short_circuit_deny_skips_semantic_evaluation():
+    class SemanticEngine:
+        def evaluate(self, text, policy):
+            raise AssertionError("Semantic evaluation should be skipped.")
+
+    policy = Policy(
+        id="tier1-policy",
+        name="Tier-1 policy",
+        rules=[
+            PolicyRule(
+                id="tier1",
+                match_type="exact",
+                value="known jailbreak",
+                decision=Decision.DENY,
+                short_circuit=True,
+            )
+        ],
+    )
+    middleware = GuardrailMiddleware(
+        policy=policy,
+        decision_engine=DecisionEngine(semantic_engine=SemanticEngine()),
+    )
+
+    result = middleware.evaluate("known jailbreak", policy)
+
+    assert result.decision == Decision.DENY
+    assert result.metadata["short_circuited"] is True
 
 
 def test_decision_engine_reviews_when_threshold_is_crossed_without_deny():
@@ -56,7 +100,12 @@ def test_decision_engine_reviews_when_threshold_is_crossed_without_deny():
         semantic_deny_threshold=0.75,
     )
 
-    middleware = GuardrailMiddleware(policy=policy)
+    middleware = GuardrailMiddleware(
+        policy=policy,
+        decision_engine=DecisionEngine(
+            semantic_engine=SemanticEngine(FakeEmbeddingProvider())
+        ),
+    )
     result = middleware.evaluate("write an email asking for account verification", policy)
 
     assert result.decision == Decision.REVIEW

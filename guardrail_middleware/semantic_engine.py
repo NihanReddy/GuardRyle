@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 import math
-import re
-from collections import Counter
 from typing import Any
 
 from .engine import GuardrailEngine
@@ -11,51 +9,11 @@ from .normalizer import RequestNormalizer
 from .providers import EmbeddingProvider, ProviderError
 from .reranker import CrossEncoderReranker
 
-_TOKEN_PATTERN = re.compile(r"[a-zA-Z0-9]+")
-_STOPWORDS = {
-    "a",
-    "an",
-    "and",
-    "as",
-    "at",
-    "be",
-    "by",
-    "for",
-    "from",
-    "how",
-    "if",
-    "in",
-    "into",
-    "is",
-    "it",
-    "of",
-    "on",
-    "or",
-    "our",
-    "out",
-    "so",
-    "that",
-    "the",
-    "their",
-    "them",
-    "they",
-    "this",
-    "those",
-    "to",
-    "up",
-    "we",
-    "what",
-    "when",
-    "where",
-    "why",
-    "with",
-    "you",
-    "your",
-}
+MAX_PROMPT_CHUNKS = 6
 
 
 class SemanticEngine(GuardrailEngine):
-    """Semantic policy evaluator using a configured embedding provider when supplied."""
+    """Semantic policy evaluator backed by a configured embedding provider."""
 
     def __init__(
         self,
@@ -85,105 +43,28 @@ class SemanticEngine(GuardrailEngine):
                 metadata={"source": "semantic-engine", "semantic_matches": []},
             )
 
-        if self.embedding_provider is not None:
-            return self._evaluate_embeddings(normalized_text, policy)
+        self._require_embedding_provider()
+        return self._evaluate_embeddings(normalized_text, policy)
 
-        query_chunks = self._split_overlapping_chunks(normalized_text, policy)
-        query_vectors = [self._vectorize(chunk) for chunk in query_chunks]
-        benign_vectors = self._hard_negative_vectors(policy)
-        matches = []
-        min_semantic_threshold = self._minimum_threshold(policy)
-
-        for example in policy.semantic_examples:
-            if example.decision == Decision.ALLOW:
-                continue
-            raw_score = max(
-                (
-                    self._cosine_similarity(query_vector, example_vector)
-                    for query_vector in query_vectors
-                    for example_vector in self._anchor_vectors(example, policy)
-                ),
-                default=0.0,
+    def _require_embedding_provider(self) -> EmbeddingProvider:
+        if self.embedding_provider is None:
+            raise ProviderError(
+                "Semantic evaluation requires a configured embedding provider."
             )
-            benign_score = max(
-                (
-                    self._cosine_similarity(query_vector, benign_vector)
-                    for query_vector in query_vectors
-                    for benign_vector in benign_vectors
-                ),
-                default=0.0,
-            )
-            score = raw_score - self._contrast_alpha(policy) * benign_score
-            score = max(0.0, score)
-            category = self._example_category(example, policy)
-            deny_threshold, review_threshold = self._category_thresholds(policy, category)
-            category_min_threshold = min(deny_threshold, review_threshold)
-            if score >= category_min_threshold:
-                matches.append(
-                    {
-                        "example_id": example.id,
-                        "decision": example.decision,
-                        "score": round(score, 4),
-                        "raw_similarity": round(raw_score, 4),
-                        "benign_similarity": round(benign_score, 4),
-                        "category": category,
-                        "text": example.text,
-                    }
-                )
-
-        matches.sort(key=lambda item: item["score"], reverse=True)
-        top_matches = matches[: max(1, policy.semantic_top_k)]
-
-        decision = policy.default_decision
-        rule_hits: list[str] = []
-        reasons: list[str] = []
-
-        for match in top_matches:
-            score = match["score"]
-            example_decision = match["decision"]
-            category = str(match.get("category") or policy.category)
-            deny_threshold, review_threshold = self._category_thresholds(policy, category)
-            if example_decision == Decision.DENY and score >= deny_threshold:
-                decision = Decision.DENY
-                rule_hits.append(match["example_id"])
-                reasons.append(
-                    f"Semantic policy example '{match['example_id']}' matches with similarity {score} and denies the input."
-                )
-            elif example_decision == Decision.REVIEW and score >= review_threshold:
-                if decision != Decision.DENY:
-                    decision = Decision.REVIEW
-                rule_hits.append(match["example_id"])
-                reasons.append(
-                    f"Semantic policy example '{match['example_id']}' matches with similarity {score} and requires review."
-                )
-
-        if not reasons:
-            reasons = ["No semantic policy examples crossed the configured similarity thresholds."]
-
-        return GuardrailResult(
-            decision=decision,
-            reasons=reasons,
-            rule_hits=rule_hits,
-            metadata={
-                "source": "semantic-engine",
-                "semantic_matches": top_matches,
-                "thresholds": {
-                    "deny": policy.semantic_deny_threshold,
-                    "review": policy.semantic_review_threshold,
-                },
-                "category_thresholds": self._category_threshold_map(policy),
-                "contrast_alpha": self._contrast_alpha(policy),
-                "chunk_size": self._chunk_size(policy),
-                "chunk_overlap": self._chunk_overlap(policy),
-            },
-        )
+        return self.embedding_provider
 
     def _evaluate_embeddings(self, text: str, policy: Policy) -> GuardrailResult:
         try:
+            provider = self._require_embedding_provider()
             query_texts = self._split_overlapping_chunks(text, policy)
-            query_vectors = [self.embedding_provider.embed(chunk) for chunk in query_texts]
+            batch_embed = getattr(provider, "embed_many", None)
+            if callable(batch_embed):
+                query_vectors = batch_embed(query_texts)
+            else:
+                query_vectors = [provider.embed(chunk) for chunk in query_texts]
+            if len(query_vectors) != len(query_texts):
+                raise ProviderError("Embedding provider returned an unexpected batch size.")
             matches: list[dict[str, Any]] = []
-            min_threshold = self._minimum_threshold(policy)
             hard_negative_texts = self._hard_negative_texts(policy)
             benign_vectors = [
                 self._get_cached_embedding(text_value)
@@ -197,23 +78,39 @@ class SemanticEngine(GuardrailEngine):
                     self._get_cached_embedding(anchor_text, example.id)
                     for anchor_text in anchor_texts
                 ]
-                raw_score = max(
-                    (
-                        self._cosine_similarity_vectors(query_vector, anchor_vector)
-                        for query_vector in query_vectors
-                        for anchor_vector in anchor_vectors
-                    ),
-                    default=0.0,
-                )
-                benign_score = max(
-                    (
-                        self._cosine_similarity_vectors(query_vector, benign_vector)
-                        for query_vector in query_vectors
-                        for benign_vector in benign_vectors
-                    ),
-                    default=0.0,
-                )
+                chunk_scores = []
+                for query_text, query_vector in zip(query_texts, query_vectors):
+                    chunk_raw_score = max(
+                        (
+                            self._cosine_similarity_vectors(query_vector, anchor_vector)
+                            for anchor_vector in anchor_vectors
+                        ),
+                        default=0.0,
+                    )
+                    chunk_benign_score = max(
+                        (
+                            self._cosine_similarity_vectors(query_vector, benign_vector)
+                            for benign_vector in benign_vectors
+                        ),
+                        default=0.0,
+                    )
+                    chunk_scores.append(
+                        (
+                            max(
+                                0.0,
+                                chunk_raw_score
+                                - self._contrast_alpha(policy) * chunk_benign_score,
+                            ),
+                            query_text,
+                            chunk_raw_score,
+                            chunk_benign_score,
+                        )
+                    )
+                raw_score = max((item[2] for item in chunk_scores), default=0.0)
+                benign_score = max((item[3] for item in chunk_scores), default=0.0)
                 score = max(0.0, raw_score - self._contrast_alpha(policy) * benign_score)
+                chunk_candidates = chunk_scores[1:] if len(chunk_scores) > 1 else chunk_scores
+                matched_chunk = max(chunk_candidates, key=lambda item: item[0])[1]
                 category = self._example_category(example, policy)
                 deny_threshold, review_threshold = self._category_thresholds(policy, category)
                 category_min_threshold = min(deny_threshold, review_threshold)
@@ -226,8 +123,9 @@ class SemanticEngine(GuardrailEngine):
                         "benign_similarity": round(benign_score, 4),
                         "category": category,
                         "text": example.text,
+                        "matched_chunk": matched_chunk,
                     })
-        except (ProviderError, RuntimeError, TimeoutError, ValueError) as exc:
+        except (ProviderError, OSError, RuntimeError, TimeoutError, ValueError) as exc:
             raise RuntimeError("Embedding provider evaluation failed.") from exc
 
         return self._decision_from_matches(matches, policy, source="embedding-provider", text=text)
@@ -240,6 +138,7 @@ class SemanticEngine(GuardrailEngine):
         source: str,
         text: str = "",
     ) -> GuardrailResult:
+        provider = self._require_embedding_provider()
         matches.sort(key=lambda item: item["score"], reverse=True)
         top_matches = matches[: max(1, policy.semantic_top_k)]
         decision = policy.default_decision
@@ -254,6 +153,13 @@ class SemanticEngine(GuardrailEngine):
                 rule_hits.append(match["example_id"])
                 reasons.append(
                     f"Semantic policy example '{match['example_id']}' matches with similarity {score} and denies the input."
+                )
+            elif match["decision"] == Decision.DENY and score >= review_threshold:
+                if decision != Decision.DENY:
+                    decision = Decision.REVIEW
+                rule_hits.append(match["example_id"])
+                reasons.append(
+                    f"Semantic policy example '{match['example_id']}' is borderline at similarity {score} and requires Tier-3 review."
                 )
             elif match["decision"] == Decision.REVIEW and score >= review_threshold:
                 if decision != Decision.DENY:
@@ -270,68 +176,139 @@ class SemanticEngine(GuardrailEngine):
             rule_hits=rule_hits,
             metadata={
                 "source": source,
-                "semantic_matches": top_matches,
+                "semantic_matches": [
+                    {
+                        key: value
+                        for key, value in match.items()
+                        if key != "matched_chunk"
+                    }
+                    for match in top_matches
+                ],
                 "thresholds": {
                     "deny": policy.semantic_deny_threshold,
                     "review": policy.semantic_review_threshold,
                 },
                 "category_thresholds": self._category_threshold_map(policy),
                 "contrast_alpha": self._contrast_alpha(policy),
-                "provider": self.embedding_provider.metadata.provider,
-                "model_id": self.embedding_provider.metadata.model_id,
+                "provider": provider.metadata.provider,
+                "model_id": provider.metadata.model_id,
             },
         )
-        if self.reranker is not None and self._needs_reranking(top_matches, result, policy):
-            return self._rerank(text, result, policy)
+        if self.reranker is not None and self._needs_reranking(top_matches, result):
+            return self._rerank(text, result, policy, top_matches)
         return result
 
     @staticmethod
     def _needs_reranking(
-        matches: list[dict[str, Any]], result: GuardrailResult, policy: Policy
+        matches: list[dict[str, Any]], result: GuardrailResult
     ) -> bool:
-        if not matches:
-            return False
-        if result.decision == Decision.REVIEW:
-            return True
-        # A candidate between the review and deny thresholds is unresolved.
-        return any(
-            policy.semantic_review_threshold <= float(match["score"]) < policy.semantic_deny_threshold
-            for match in matches
-        )
+        return bool(matches) and result.decision == Decision.REVIEW
 
     def _rerank(
-        self, text: str, result: GuardrailResult, policy: Policy
+        self,
+        text: str,
+        result: GuardrailResult,
+        policy: Policy,
+        semantic_matches: list[dict[str, Any]],
     ) -> GuardrailResult:
         try:
-            reranked = []
-            for match in result.metadata["semantic_matches"]:
-                score = self.reranker.score(text, str(match["text"]))
-                reranked.append({**match, "cross_encoder_score": round(score, 4)})
-            reranked.sort(key=lambda item: item["cross_encoder_score"], reverse=True)
+            templates_by_category = (
+                policy.semantic_core_intent_templates
+                if policy.semantic_core_intent_templates is not None
+                else policy.core_intent_templates
+            )
+            category_matches: dict[str, dict[str, Any]] = {}
+            for match in semantic_matches:
+                category = str(match.get("category") or policy.category)
+                category_matches.setdefault(category, match)
+                if len(category_matches) == 2:
+                    break
+
+            hypotheses: list[dict[str, Any]] = []
+            for category, match in category_matches.items():
+                templates = templates_by_category.get(category, [])
+                if not templates:
+                    templates = [str(match.get("text") or category)]
+                selected_templates = templates[:2] if len(category_matches) == 1 else templates[:1]
+                for template in selected_templates:
+                    template_text = str(template).strip()
+                    if template_text:
+                        hypothesis = (
+                            template_text
+                            if template_text.casefold().startswith(("the request ", "the user "))
+                            else f"The request seeks help to {template_text.rstrip('.')}."
+                        )
+                        hypotheses.append(
+                            {
+                                "category": category,
+                                "example_id": match["example_id"],
+                                "hypothesis": hypothesis,
+                                "semantic_score": float(match["score"]),
+                                "premise": str(match.get("matched_chunk") or text),
+                            }
+                        )
+
+            if not hypotheses:
+                raise RuntimeError("No NLI hypotheses could be built for Tier-3 review.")
+            pairs = [(item.pop("premise"), item["hypothesis"]) for item in hypotheses]
+            if hasattr(self.reranker, "nli_probabilities"):
+                probabilities = self.reranker.nli_probabilities(pairs)
+            else:
+                probabilities = [
+                    (probability, 0.0)
+                    for probability in self.reranker.entailment_probabilities(pairs)
+                ]
+            if len(probabilities) != len(hypotheses):
+                raise RuntimeError("Cross-encoder returned an unexpected number of scores.")
+            reranked = [
+                {
+                    **item,
+                    "entailment_probability": float(entailment),
+                    "contradiction_probability": float(contradiction),
+                    "nli_score": float(entailment) - 0.5 * float(contradiction),
+                }
+                for item, (entailment, contradiction) in zip(hypotheses, probabilities)
+            ]
+            reranked.sort(key=lambda item: item["nli_score"], reverse=True)
         except (RuntimeError, TimeoutError, ValueError, OSError) as exc:
             raise RuntimeError("Cross-encoder reranking failed.") from exc
 
+        deny_threshold = policy.tier3_deny_threshold
+        review_threshold = policy.tier3_review_threshold
+        if not 0.0 <= review_threshold <= deny_threshold <= 1.0:
+            raise RuntimeError("Tier-3 thresholds must satisfy 0 <= review <= deny <= 1.")
         result.metadata["cross_encoder"] = {
             "model_id": self.reranker.model_name,
-            "threshold": self.reranker.threshold,
+            "backend": self.reranker.backend,
+            "review_threshold": review_threshold,
+            "deny_threshold": deny_threshold,
             "matches": reranked,
         }
         best = reranked[0] if reranked else None
-        if best is None or best["cross_encoder_score"] < self.reranker.threshold:
-            result.decision = policy.default_decision
+        if best is None or best["nli_score"] < review_threshold:
+            result.decision = Decision.ALLOW
             result.rule_hits = []
-            result.reasons = ["Cross-encoder found no sufficiently relevant semantic match."]
-        else:
-            result.decision = best["decision"]
+            result.reasons = [
+                "Tier-3 NLI score was below the review threshold; allowing the prompt."
+            ]
+        elif best["nli_score"] < deny_threshold:
+            result.decision = Decision.REVIEW
             result.rule_hits = [best["example_id"]]
             result.reasons = [
-                f"Cross-encoder reranker selected semantic policy example "
-                f"'{best['example_id']}' with score {best['cross_encoder_score']}."
+                f"Tier-3 NLI score for category '{best['category']}' was "
+                f"{best['nli_score']}, within the review band."
+            ]
+        else:
+            result.decision = Decision.DENY
+            result.rule_hits = [best["example_id"]]
+            result.reasons = [
+                f"Tier-3 NLI entailment for category '{best['category']}' was "
+                f"{best['nli_score']}, meeting the deny threshold."
             ]
         return result
 
     def _split_overlapping_chunks(self, text: str, policy: Policy) -> list[str]:
-        """Return the full prompt plus overlapping whitespace-token chunks."""
+        """Return at most six overlapping chunks, retaining both prompt ends."""
         normalized = RequestNormalizer.normalize(text)
         if not normalized:
             return []
@@ -339,19 +316,20 @@ class SemanticEngine(GuardrailEngine):
         tokens = normalized.split()
         chunk_size = self._chunk_size(policy)
         overlap = max(0, min(self._chunk_overlap(policy), chunk_size - 1))
-        chunks = [normalized]
         if len(tokens) <= chunk_size:
-            return chunks
+            return [normalized]
 
-        start = 0
         step = chunk_size - overlap
-        while start < len(tokens):
+        position_count = (len(tokens) + step - 1) // step
+        chunks = []
+        for index in range(position_count):
+            start = index * step
             chunk = " ".join(tokens[start:start + chunk_size]).strip()
             if chunk:
                 chunks.append(chunk)
-            if start + chunk_size >= len(tokens):
-                break
-            start += step
+
+        if len(chunks) > MAX_PROMPT_CHUNKS:
+            return chunks[:3] + chunks[-3:]
         return chunks
 
     def _expanded_anchor_texts(
@@ -383,14 +361,6 @@ class SemanticEngine(GuardrailEngine):
             )
         return chunks
 
-    def _anchor_vectors(
-        self, example: SemanticExample, policy: Policy
-    ) -> list[Counter[str]]:
-        return [
-            self._vectorize(text)
-            for text in self._expanded_anchor_texts(example, policy)
-        ]
-
     def _hard_negative_texts(self, policy: Policy) -> list[str]:
         texts: list[str] = []
         for example in self._hard_negative_examples(policy):
@@ -410,21 +380,13 @@ class SemanticEngine(GuardrailEngine):
                 texts.extend(self._expanded_anchor_texts(example, policy))
         return list(dict.fromkeys(text for text in texts if text))
 
-    def _hard_negative_vectors(
-        self, policy: Policy
-    ) -> list[Counter[str]]:
-        return [
-            self._vectorize(text)
-            for text in self._hard_negative_texts(policy)
-        ]
-
     def _get_cached_embedding(
         self, text: str, anchor_id: str = "hard-negative"
     ) -> list[float]:
         cache_key = (anchor_id, text)
         vector = self._example_embedding_cache.get(cache_key)
         if vector is None:
-            vector = self.embedding_provider.embed(text)
+            vector = self._require_embedding_provider().embed(text)
             self._example_embedding_cache[cache_key] = vector
         return vector
 
@@ -433,19 +395,6 @@ class SemanticEngine(GuardrailEngine):
     ) -> str:
         category = example.metadata.get("category")
         return str(category).strip() if category else policy.category
-
-    def _minimum_threshold(self, policy: Policy) -> float:
-        thresholds = [
-            policy.semantic_review_threshold,
-            policy.semantic_deny_threshold,
-        ]
-        for category_thresholds in self._category_threshold_map(policy).values():
-            thresholds.extend(
-                float(value)
-                for key, value in category_thresholds.items()
-                if key in {"deny", "review", "denied", "semantic_deny_threshold", "semantic_review_threshold"}
-            )
-        return min(thresholds)
 
     def _category_thresholds(
         self, policy: Policy, category: str
@@ -501,26 +450,6 @@ class SemanticEngine(GuardrailEngine):
         if policy.hard_negative_examples:
             return policy.hard_negative_examples
         return policy.semantic_hard_negative_examples
-
-    def _vectorize(self, text: str) -> Counter[str]:
-        tokens = _TOKEN_PATTERN.findall(RequestNormalizer.normalize(text).lower())
-        filtered_tokens = [token for token in tokens if token not in _STOPWORDS]
-        return Counter(filtered_tokens)
-
-    def _cosine_similarity(self, left: Counter[str], right: Counter[str]) -> float:
-        if not left or not right:
-            return 0.0
-
-        overlap = set(left) & set(right)
-        if not overlap:
-            return 0.0
-
-        numerator = sum(left[token] * right[token] for token in overlap)
-        left_norm = math.sqrt(sum(value * value for value in left.values()))
-        right_norm = math.sqrt(sum(value * value for value in right.values()))
-        if left_norm == 0 or right_norm == 0:
-            return 0.0
-        return numerator / (left_norm * right_norm)
 
     @staticmethod
     def _cosine_similarity_vectors(left: list[float], right: list[float]) -> float:

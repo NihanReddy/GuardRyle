@@ -22,7 +22,9 @@ dependencies = ["PyYAML>=6.0", "fastapi>=0.115,<1", "uvicorn[standard]>=0.30,<1"
 
 [project.optional-dependencies]
 local-semantic = ["sentence-transformers>=3.0,<6"]
+local-onnx = ["sentence-transformers[onnx]==5.7.0", "onnxruntime==1.32.0", "datasets>=2.0,<5"]
 benchmark = ["psutil>=5.9"]
+onnx-benchmark = ["sentence-transformers[onnx]==5.7.0", "onnxruntime==1.32.0", "pyarrow>=17"]
 
 [project.urls]
 Homepage = "https://github.com/NihanReddy/GuardRyle"

@@ -57,6 +57,16 @@ def test_manager_rejects_duplicate_rule_ids_and_invalid_thresholds():
     with pytest.raises(InvalidPolicyError, match="between"):
         PolicyManager().load(data)
 
+    data = policy_data()
+    data["tier3_deny_threshold"] = 1.1
+    with pytest.raises(InvalidPolicyError, match="tier3_deny_threshold"):
+        PolicyManager().load(data)
+
+    data = policy_data()
+    data["cross_encoder_threshold"] = 1.1
+    with pytest.raises(InvalidPolicyError, match="cross_encoder_threshold"):
+        PolicyManager().load(data)
+
 
 def test_manager_updates_and_disables_rules_atomically():
     manager = PolicyManager()

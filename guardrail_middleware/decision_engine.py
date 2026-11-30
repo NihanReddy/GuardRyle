@@ -20,6 +20,23 @@ class DecisionEngine:
 
     def decide(self, text: str, policy: Policy) -> GuardrailResult:
         rule_result = self.rule_engine.evaluate(text, policy)
+        if (
+            rule_result.decision == Decision.DENY
+            and rule_result.metadata.get("short_circuited") is True
+        ):
+            return GuardrailResult(
+                decision=Decision.DENY,
+                reasons=rule_result.reasons,
+                rule_hits=rule_result.rule_hits,
+                metadata={
+                    "source": "decision-engine",
+                    "rule_result": rule_result,
+                    "policy_id": policy.id,
+                    "denied_by": "rule",
+                    "short_circuited": True,
+                },
+            )
+
         semantic_result = self.semantic_engine.evaluate(text, policy)
 
         decision = policy.default_decision

@@ -19,10 +19,26 @@ Optional:
 GUARDRYLE_POLICY_PATH=/app/policy.json
 GUARDRYLE_RUNTIME_DB=/var/lib/guardryle/runtime.sqlite3
 GUARDRYLE_CONFIG_PATH=/app/guardrail_config.json
+GUARDRYLE_EMBEDDING_BACKEND=torch
+GUARDRYLE_EMBEDDING_MODEL_PATH=/path/to/local/model
 OPENAI_API_KEY=<secret-managed-provider-key>
 OPENAI_EMBEDDING_MODEL=<embedding-model>
 OPENAI_EMBEDDING_DIMENSIONS=1536
 ```
+
+The container uses the ONNX Runtime backend for the local MiniLM model and
+caches its exported model at `/opt/guardryle/models/all-MiniLM-L6-v2` during
+the image build. Set `GUARDRYLE_EMBEDDING_BACKEND=torch` to use the PyTorch
+backend instead. `GUARDRYLE_EMBEDDING_MODEL_PATH` can point to another local
+model directory. For non-container ONNX deployments, install the
+`.[local-onnx]` extra (Sentence Transformers 5.7.0 and ONNX Runtime 1.32.0)
+before setting `GUARDRYLE_EMBEDDING_BACKEND=onnx`.
+
+The ONNX NLI cross-encoder (`cross-encoder/nli-deberta-v3-small`) is also
+downloaded and exercised during the image build. The API warms it during
+startup; startup fails if the model cannot be loaded. Tier-2 borderline
+semantic matches are sent to Tier 3, which denies at an entailment probability
+of `tier3_deny_threshold` (default `0.80`) and allows below that threshold.
 
 Use the platform secret manager for all credentials. Do not commit `.env`
 files, API keys, or the runtime SQLite database.

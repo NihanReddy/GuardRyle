@@ -86,6 +86,9 @@ The active provider must match the policy/index model and vector size. A
 provider failure is treated as a failed check. For required checks, GuardRyle
 returns `DENY` instead of silently approving the request.
 
+Semantic evaluation requires a configured embedding provider. There is no
+bag-of-words fallback.
+
 To use OpenAI embeddings:
 
 ```text
@@ -271,6 +274,76 @@ The evaluation tools compare expected labels with actual decisions. They report:
 
 These reports help answer whether a rule or semantic example improves safety
 without blocking too much safe content.
+
+### JBB-Behaviors local embedding tuning
+
+The JBB-Behaviors optimizer can tune the local MiniLM semantic thresholds
+against a reproducible balanced sample. It is a benchmark aid: a selected
+configuration should not be treated as a general production guarantee.
+
+```powershell
+python scripts/optimize_jbb_policy.py --engine embedding --objective f1 --fine-grid --report reports/jbb_minilm_fine_optimization.json
+```
+
+The fine-grid search uses 0.01 increments from `0.30` through `0.45`, requires
+the review threshold to remain below the deny threshold, and tests top-k values
+of `1`, `2`, `3`, and `5`.
+
+The checked-in
+[fine-grid report](./reports/jbb_minilm_fine_optimization.json) evaluated 480
+configurations on 100 harmful and 100 benign prompts with seed 42. The best F1
+configuration was:
+
+| Metric | Value |
+|---|---:|
+| Deny threshold | 0.31 |
+| Review threshold | 0.30 |
+| Top-k | 1 |
+| F1 | 0.7149 |
+| Precision | 0.6529 |
+| Recall | 0.7900 |
+| Accuracy | 68.5% |
+| False positives | 42 |
+| False negatives | 21 |
+| True negatives | 58 |
+| True-negative rate | 58.0% |
+| Balanced accuracy | 68.5% |
+
+The report also records top-k `2`, `3`, and `5` configurations with the same
+classification metrics and lower warm measured latency than the top-k `1`
+entry; classification ties should therefore be evaluated by both stability and
+latency before policy activation. For a more conservative safe-content balance,
+the separate balanced-accuracy optimization remains useful, as it optimizes
+harmful recall and benign true-negative rate jointly rather than F1 alone.
+
+### Tier-2/Tier-3 threshold calibration
+
+The runtime pipeline retains its three tiers: deterministic rule checks,
+MiniLM embedding similarity, and conditional DeBERTa NLI reranking. For long
+prompts, Tier 2 evaluates at most six overlapping windows selected from the
+head and tail of the prompt. Tier 3 receives the highest-scoring Tier-2
+matched window rather than the beginning of the full prompt. The NLI hypotheses
+are validated to fit within the existing 192-token window.
+
+Use the calibration script to sweep the existing model thresholds without
+retraining or replacing either model:
+
+```powershell
+python scripts/build_eval_dataset.py --dataset toxic-chat --split train --mode full --output reports/eval_dataset_toxic_chat_train_full.json
+python scripts/calibrate_tier_thresholds.py `
+  --jbb eval_dataset_300.json `
+  --toxic-chat reports/eval_dataset_toxic_chat_train_full.json `
+  --xstest reports/eval_dataset_xstest_450.json `
+  --report reports/tier_threshold_calibration.json `
+  --onnx-threads 4
+```
+
+ToxicChat calibration accepts only `train` or `validation`; test-split data is
+rejected to avoid tuning on the held-out set. The sweep reports per-source FPR
+and combined recall, chooses the highest-recall point with XSTest and ToxicChat
+FPR each at or below 5%, and reports warm P95 latency with QInt8 ONNX and four
+threads. The tool records the proposed operating point but does not modify
+`policy.json`.
 
 ## Data and privacy
 

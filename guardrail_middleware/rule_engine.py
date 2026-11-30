@@ -16,6 +16,28 @@ class RuleEngine(GuardrailEngine):
         self.config = config or GuardrailConfig()
 
     def evaluate(self, text: str, policy: Policy) -> GuardrailResult:
+        if isinstance(text, str) and len(text) > 512:
+            for rule in policy.rules:
+                if (
+                    rule.enabled
+                    and rule.short_circuit
+                    and rule.match_type == "regex"
+                    and self._matches(rule, text)
+                ):
+                    return GuardrailResult(
+                        decision=Decision.DENY,
+                        reasons=[
+                            rule.description or f"Matched rule '{rule.id}'"
+                        ],
+                        rule_hits=[rule.id],
+                        metadata={
+                            "source": "rule-engine",
+                            "policy_id": policy.id,
+                            "matched_rule_count": 1,
+                            "short_circuited": True,
+                        },
+                    )
+
         normalized_text = RequestNormalizer.normalize(
             text,
             trim=self.config.normalize_whitespace,
@@ -33,6 +55,7 @@ class RuleEngine(GuardrailEngine):
         decision = policy.default_decision
         reasons: list[str] = []
         rule_hits: list[str] = []
+        short_circuited = False
 
         for rule in policy.rules:
             if not rule.enabled:
@@ -45,6 +68,9 @@ class RuleEngine(GuardrailEngine):
 
                 if rule.decision == Decision.DENY:
                     decision = Decision.DENY
+                    if rule.short_circuit:
+                        short_circuited = True
+                        break
                 elif rule.decision == Decision.REVIEW and decision != Decision.DENY:
                     decision = Decision.REVIEW
 
@@ -59,6 +85,7 @@ class RuleEngine(GuardrailEngine):
                 "source": "rule-engine",
                 "policy_id": policy.id,
                 "matched_rule_count": len(rule_hits),
+                "short_circuited": short_circuited,
             },
         )
 

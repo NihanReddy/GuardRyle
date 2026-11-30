@@ -3,6 +3,9 @@ from __future__ import annotations
 import os
 import json
 import hmac
+import asyncio
+import math
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any, Callable, Sequence
 from uuid import uuid4
@@ -19,11 +22,13 @@ from .decision_engine import DecisionEngine
 from .providers import EmbeddingMetadata, EmbeddingProvider, OpenAIEmbeddingProvider, ProviderError, ProviderRegistry
 from .operational_store import OperationalStore
 from .policy_config import PolicyConfigLoader
+from .policy_manager import InvalidPolicyError, PolicyManager
 from .models import Decision, Policy
 from .dataset import EvaluationDataset, EvaluationExample
 from .evaluator import GuardrailEvaluator
 from dataclasses import replace
 from .security import AuditEvent, SecurityPipeline
+from .reranker import CrossEncoderReranker
 from .semantic_engine import SemanticEngine
 from .vector_store import VectorStore
 
@@ -121,6 +126,7 @@ class RuntimeState:
     credential_store: CredentialStore = field(default_factory=CredentialStore)
     vector_store: VectorStore | None = None
     security_pipeline: SecurityPipeline | None = None
+    reranker: CrossEncoderReranker | None = None
     configuration_valid: bool = True
     configuration_error: str | None = None
     operational_store: OperationalStore = field(
@@ -151,6 +157,13 @@ class RuntimeState:
             self._sync_semantic_provider()
         if self.policy is None:
             self.policy = _load_default_policy()
+        if self.reranker is None and self.policy is not None:
+            self.reranker = CrossEncoderReranker(
+                self.policy.cross_encoder_model,
+                backend="onnx",
+                threshold=self.policy.tier3_deny_threshold,
+            )
+        self._sync_semantic_reranker()
 
     def _load_default_evaluation(self) -> None:
         dataset_path = os.getenv("GUARDRYLE_EVALUATION_DATASET", "eval_dataset_300.json")
@@ -171,10 +184,11 @@ class RuntimeState:
         report = GuardrailEvaluator(
             policy=self.policy,
             embedding_provider=provider,
+            reranker=self.reranker,
         ).evaluate_dataset(dataset)
         self.optimization_report = {
             "dataset_size": len(dataset.examples),
-            "engine": provider.metadata.model_id if provider else "lexical",
+            "engine": provider.metadata.model_id if provider else "not-configured",
             "objective": "f1",
             "result": {
                 "semantic_deny_threshold": self.policy.semantic_deny_threshold if self.policy else 0.0,
@@ -192,6 +206,7 @@ class RuntimeState:
                 "false_positives": report.false_positives,
                 "false_negatives": report.false_negatives,
                 "average_latency_ms": report.average_latency_ms,
+                "p95_latency_ms": _p95_latency_ms(report.per_example),
             },
             "test_results": report.per_example,
         }
@@ -291,6 +306,17 @@ class RuntimeState:
         semantic_engine.embedding_provider = provider
         semantic_engine._example_embedding_cache.clear()
         self.configuration_error = None
+
+    def _sync_semantic_reranker(self) -> None:
+        if self.security_pipeline is None or self.reranker is None:
+            return
+        semantic_engine = getattr(
+            getattr(self.security_pipeline, "decision_engine", None),
+            "semantic_engine",
+            None,
+        )
+        if semantic_engine is not None:
+            semantic_engine.reranker = self.reranker
 
     def set_openai_key(self, api_key: str) -> None:
         try:
@@ -406,20 +432,12 @@ class RuntimeState:
             if existing.metadata.get("request_id") != request_id
         ]
         self.feedback_examples.append(example)
-        existing = list(self.evaluation_dataset.examples) if self.evaluation_dataset else []
-        existing_by_text = {
-            item.text: item for item in existing
-            if item.category != "operator_feedback"
-        }
-        existing_by_text[text] = example
-        self.evaluation_dataset = EvaluationDataset(list(existing_by_text.values()))
-        self.optimize_policy()
         return {
             "request_id": request_id,
             "flagged": True,
             "expected_decision": expected_decision,
             "feedback_examples": len(self.feedback_examples),
-            "optimization": self.optimization_report,
+            "queued_for_review": True,
         }
 
     def dashboard(self) -> dict[str, Any]:
@@ -481,7 +499,17 @@ class RuntimeState:
         }
 
     def apply_policy(self, policy: Policy) -> None:
+        if (
+            isinstance(self.reranker, CrossEncoderReranker)
+            and self.reranker.model_name != policy.cross_encoder_model
+        ):
+            self.reranker = CrossEncoderReranker(
+                policy.cross_encoder_model,
+                backend="onnx",
+                threshold=policy.tier3_deny_threshold,
+            )
         self.policy = policy
+        self._sync_semantic_reranker()
         self.optimize_policy()
 
     def apply_dataset(self, dataset: EvaluationDataset) -> None:
@@ -513,6 +541,7 @@ class RuntimeState:
                     report = GuardrailEvaluator(
                         policy=candidate,
                         embedding_provider=provider,
+                        reranker=self.reranker,
                     ).evaluate_dataset(self.evaluation_dataset)
                     score = (
                         report.f1,
@@ -536,6 +565,7 @@ class RuntimeState:
                                 "false_positives": report.false_positives,
                                 "false_negatives": report.false_negatives,
                                 "average_latency_ms": report.average_latency_ms,
+                                "p95_latency_ms": _p95_latency_ms(report.per_example),
                             },
                             candidate,
                         )
@@ -551,14 +581,18 @@ class RuntimeState:
             final_report = GuardrailEvaluator(
                 policy=self.policy,
                 embedding_provider=provider,
+                reranker=self.reranker,
             ).evaluate_dataset(self.evaluation_dataset)
             self.optimization_report = {
                 "dataset_size": len(self.evaluation_dataset.examples),
-                "engine": provider.metadata.model_id if provider else "lexical",
+                "engine": provider.metadata.model_id if provider else "not-configured",
                 "objective": "f1",
                 "result": best[1],
                 "test_results": final_report.per_example,
             }
+            self.optimization_report["result"]["p95_latency_ms"] = _p95_latency_ms(
+                final_report.per_example
+            )
 
 
 def create_app(
@@ -570,6 +604,7 @@ def create_app(
     allowed_origins: Sequence[str] | None = None,
     vector_store: VectorStore | None = None,
     security_pipeline: SecurityPipeline | None = None,
+    reranker: CrossEncoderReranker | None = None,
 ) -> FastAPI:
     selected_config = config or _load_runtime_config()
     selected_registry = registry
@@ -613,7 +648,36 @@ def create_app(
         vector_store=vector_store,
         security_pipeline=selected_pipeline,
     )
-    app = FastAPI(title="GuardRyle API", docs_url=None, redoc_url=None)
+    if reranker is not None:
+        runtime.reranker = reranker
+    runtime._sync_semantic_reranker()
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI):
+        def warm_models() -> None:
+            if runtime.reranker is not None:
+                runtime.reranker.warmup()
+            semantic_engine = getattr(
+                getattr(runtime.security_pipeline, "decision_engine", None),
+                "semantic_engine",
+                None,
+            )
+            embedding_provider = getattr(semantic_engine, "embedding_provider", None)
+            if (
+                embedding_provider is not None
+                and embedding_provider.metadata.execution == "local"
+            ):
+                embedding_provider.embed("GuardRyle startup warmup.")
+
+        await asyncio.to_thread(warm_models)
+        yield
+
+    app = FastAPI(
+        title="GuardRyle API",
+        docs_url=None,
+        redoc_url=None,
+        lifespan=lifespan,
+    )
     app.state.runtime = runtime
 
     @app.middleware("http")
@@ -672,8 +736,8 @@ def create_app(
         _: None = Depends(require_admin(runtime)),
     ) -> dict[str, Any]:
         try:
-            policy = PolicyConfigLoader.from_dict(payload.policy)
-        except (TypeError, ValueError, KeyError) as error:
+            policy = PolicyManager().load(payload.policy)[0]
+        except (InvalidPolicyError, TypeError, ValueError, KeyError) as error:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Policy configuration is invalid.",
@@ -720,11 +784,15 @@ def create_app(
     @app.post("/api/evaluate")
     async def evaluate(
         payload: EvaluationRequest,
+        _: None = Depends(require_admin(runtime)),
     ) -> dict[str, Any]:
         return runtime.evaluate(payload)
 
     @app.post("/api/evaluate/feedback")
-    async def evaluate_feedback(payload: FeedbackRequest) -> dict[str, Any]:
+    async def evaluate_feedback(
+        payload: FeedbackRequest,
+        _: None = Depends(require_admin(runtime)),
+    ) -> dict[str, Any]:
         try:
             event = runtime.operational_store.get(payload.request_id)
             if event is None:
@@ -818,6 +886,13 @@ def _json_error(code: int, message: str) -> Any:
     from fastapi.responses import JSONResponse
 
     return JSONResponse(status_code=code, content={"detail": message})
+
+
+def _p95_latency_ms(results: list[dict[str, Any]]) -> float:
+    latencies = sorted(float(result["latency_ms"]) for result in results)
+    if not latencies:
+        return 0.0
+    return latencies[math.ceil(0.95 * len(latencies)) - 1]
 
 
 app = create_app()

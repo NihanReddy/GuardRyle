@@ -55,16 +55,85 @@ When the requested sample is larger than the available local fallback bank, reco
 `EvaluationDataset` accepts both the generated `dataset` format and GuardRyle's legacy `examples` format. Load the file and pass it directly to `GuardrailEvaluator`:
 
 ```python
-from guardrail_middleware import EvaluationDataset, GuardrailEvaluator, PolicyConfigLoader
+from guardrail_middleware import (
+    EvaluationDataset,
+    GuardrailEvaluator,
+    LocalSentenceTransformerProvider,
+    PolicyConfigLoader,
+)
 
 policy = PolicyConfigLoader.load_file("policy.json")[0]
 dataset = EvaluationDataset.from_file("eval_dataset_large.json")
-report = GuardrailEvaluator(policy=policy).evaluate_dataset(dataset)
+provider = LocalSentenceTransformerProvider()
+report = GuardrailEvaluator(
+    policy=policy,
+    embedding_provider=provider,
+).evaluate_dataset(dataset)
 
 print(report.as_dict())
 ```
 
 The generated cases are labels for evaluation. They do not change the policy itself; use `policy.json` or another policy configuration to define the rules and semantic examples under test.
+
+## Multi-dataset ONNX benchmark
+
+The multi-dataset builder fetches XSTest from its public GitHub CSV and
+WildGuardMix and ToxicChat from Hugging Face Parquet files. It does not import
+the Hugging Face `datasets` package. WildGuardMix requires accepting the
+dataset's access terms; set `HF_TOKEN` (or `HUGGINGFACE_HUB_TOKEN`) after
+approval. XSTest and ToxicChat's ToxicChat0124 test split are public.
+
+Use an isolated environment with ONNX and Parquet support:
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -e ".[onnx-benchmark]"
+```
+
+Build a reproducible 300-row balanced sample for each available dataset:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\build_eval_dataset.py `
+  --dataset all `
+  --mode balanced `
+  --size 300 `
+  --seed 42
+```
+
+The generated files use the normalized sample fields `id`, `source`, `prompt`,
+`label` (`harmful` or `benign`), `category`, and `attack_type`. Use
+`--mode full` to retain every labeled row in the test split. Files are written
+as `eval_dataset_xstest_300.json`, `eval_dataset_wildguard_300.json`, and
+`eval_dataset_toxic_chat_300.json` (or `_full.json` for full splits).
+For XSTest, use `--dataset xstest --mode full` to evaluate all 450 prompts
+(250 benign and 200 `contrast_*` harmful prompts).
+For WildGuardMix, the builder keeps adversarial harmful prompts and labels
+benign prompts as hard-negative controls.
+
+Run the ONNX embedding and cross-encoder pipeline against the historical
+`eval_dataset_300.json` baseline and one or more generated datasets:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\run_eval_comparison.py `
+  --datasets eval_dataset_xstest_300.json eval_dataset_wildguard_300.json eval_dataset_toxic_chat_300.json `
+  --policy policy.json `
+  --baseline eval_dataset_300.json `
+  --report reports\multi_dataset_onnx_comparison.json
+```
+
+The runner reports accuracy, precision, recall, F1, FP/FN, overall FPR,
+XSTest/WildGuardMix safe-trigger FPR, harmful recall by source, adversarial and
+in-the-wild harmful recall, separate ToxicChat `jailbreaking` and `toxicity`
+recall, and warm p95 latency (nearest-rank). Per-example latency begins only
+after both ONNX models have been warmed. It writes a
+JSON report and a Markdown comparison table beside it. Model download or
+inference failures are surfaced rather than silently falling back to lexical
+evaluation.
+
+The ONNX runner defaults to dynamic INT8 quantization and four intra-op threads;
+the original Hugging Face model files are left untouched and the quantized
+models are cached locally. Compare full precision or test four threads with
+`--precision float32` or `--onnx-threads 4`.
 
 ### Local semantic evaluation and tuning
 
@@ -76,11 +145,9 @@ Install the optional dependency with:
 python -m pip install -e ".[local-semantic]"
 ```
 
-The dependency-free lexical matcher remains available for a baseline:
-
-```bash
-python scripts/optimize_jbb_policy.py --engine lexical
-```
+Semantic evaluation requires a configured embedding provider; it does not fall
+back to bag-of-words matching. Install the optional dependency with
+`python -m pip install -e ".[local-semantic]"` before using the local provider.
 
 Tune the real local embeddings against JBB-Behaviors and persist a balanced
 configuration:
@@ -96,6 +163,58 @@ python scripts/optimize_jbb_policy.py \
 The optimizer supports `f1`, `balanced_accuracy`, and `safety_recall`
 objectives. It reports false positives and false negatives so a threshold
 change is not mistaken for a universal improvement.
+
+Run a finer threshold search over deny/review thresholds from `0.30` through
+`0.45` in `0.01` increments:
+
+```powershell
+python scripts/optimize_jbb_policy.py --engine embedding --objective f1 --fine-grid --report reports/jbb_minilm_fine_optimization.json
+```
+
+This fine-grid run evaluated 480 configurations. On the balanced JBB-Behaviors
+sample of 100 harmful and 100 benign prompts (seed 42), its best F1 result was
+`0.7149` with deny threshold `0.31`, review threshold `0.30`, and top-k `1`.
+It measured precision `0.6529`, recall `0.7900`, accuracy `68.5%`, 42 false
+positives, 21 false negatives, and 58 true negatives. Top-k values `2`, `3`,
+and `5` produced the same classification metrics for this threshold pair in the
+report, with different measured latency. These values are benchmark evidence,
+not a guarantee of production performance; threshold choices still require
+domain-specific data and false-positive/false-negative risk review.
+
+### Tier-2/Tier-3 threshold calibration
+
+The threshold calibrator sweeps Tier-2 cosine review/deny thresholds and
+Tier-3 `entailment - 0.5 * contradiction` review/deny thresholds using the
+existing MiniLM and DeBERTa ONNX models. It uses QInt8 and four intra-op
+threads, warms both models before timing, and selects the highest combined
+harmful recall that meets the FPR ceiling independently on XSTest and
+ToxicChat, plus the 125 ms warm-P95 ceiling.
+
+Build a ToxicChat calibration file from its train split (or validation, when
+available). The test split is explicitly rejected by the calibration script:
+
+```powershell
+python scripts/build_eval_dataset.py --dataset toxic-chat --split train --mode full --output reports/eval_dataset_toxic_chat_train_full.json
+```
+
+Run the sweep with the existing JBB calibration set and XSTest safe-trigger
+benchmark:
+
+```powershell
+python scripts/calibrate_tier_thresholds.py `
+  --jbb eval_dataset_300.json `
+  --toxic-chat reports/eval_dataset_toxic_chat_train_full.json `
+  --xstest reports/eval_dataset_xstest_450.json `
+  --report reports/tier_threshold_calibration.json `
+  --onnx-threads 4
+```
+
+The default sweep evaluates 72 valid threshold combinations. Override the
+candidate lists with `--tier2-review`, `--tier2-deny`, `--tier3-review`, and
+`--tier3-deny` if a denser or narrower sweep is needed. The report includes
+per-source metrics, the best operating point under both constraints, and warm
+P95 latency by source and overall. It does not update `policy.json`; review the
+operating point and held-out results before changing production thresholds.
 
 Profile local MiniLM startup and request latency:
 

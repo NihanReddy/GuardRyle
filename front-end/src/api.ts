@@ -99,6 +99,7 @@ export type DashboardData = {
       false_positives: number
       false_negatives: number
       average_latency_ms: number
+      p95_latency_ms?: number
     }
     test_results?: TestResult[]
   } | null
@@ -121,7 +122,7 @@ export type FeedbackResponse = {
   flagged: boolean
   expected_decision: 'allow' | 'deny' | 'review'
   feedback_examples: number
-  optimization: DashboardData['evaluation']
+  queued_for_review: boolean
 }
 
 export type PolicyUploadResponse = {

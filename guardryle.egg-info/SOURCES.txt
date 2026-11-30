@@ -40,6 +40,7 @@ tests/test_decision_engine.py
 tests/test_embedding_and_streaming.py
 tests/test_evaluator.py
 tests/test_foundation.py
+tests/test_operational_store.py
 tests/test_phase2.py
 tests/test_policy_config.py
 tests/test_policy_manager.py

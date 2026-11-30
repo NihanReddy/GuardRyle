@@ -5,7 +5,7 @@ from typing import Protocol, Sequence
 
 from openai import OpenAI
 
-from .embedding_model import EmbeddingModel
+from .embedding_model import EmbeddingBackend, EmbeddingModel
 
 
 class ProviderError(RuntimeError):
@@ -67,10 +67,22 @@ class OpenAIEmbeddingProvider:
 
 
 class LocalSentenceTransformerProvider:
-    """Lazy local sentence-transformer provider with an explicit lexical fallback."""
+    """Lazy local sentence-transformer provider that surfaces model failures."""
 
-    def __init__(self, model_id: str = "sentence-transformers/all-MiniLM-L6-v2"):
-        self._model = EmbeddingModel(model_id)
+    def __init__(
+        self,
+        model_id: str = "sentence-transformers/all-MiniLM-L6-v2",
+        *,
+        backend: EmbeddingBackend | None = None,
+        onnx_quantize: bool = True,
+        onnx_intra_op_num_threads: int = 4,
+    ):
+        self._model = EmbeddingModel(
+            model_id,
+            backend=backend,
+            onnx_quantize=onnx_quantize,
+            onnx_intra_op_num_threads=onnx_intra_op_num_threads,
+        )
         self._cache: dict[str, list[float]] = {}
         self._metadata = EmbeddingMetadata(
             provider="sentence-transformers",
@@ -84,21 +96,28 @@ class LocalSentenceTransformerProvider:
         return self._metadata
 
     def embed(self, text: str) -> list[float]:
-        cached = self._cache.get(text)
-        if cached is not None:
-            return cached
-        vector = self._model.embed(text)
-        self._cache[text] = vector
-        if len(vector) != self._metadata.dimensions:
+        return self.embed_many([text])[0]
+
+    def embed_many(self, texts: Sequence[str]) -> list[list[float]]:
+        if not texts:
+            return []
+        missing = list(dict.fromkeys(text for text in texts if text not in self._cache))
+        if missing:
+            vectors = self._model.embed_many(missing)
+            if len(vectors) != len(missing):
+                raise ProviderError("Local embedding model returned an unexpected batch size.")
+            self._cache.update(zip(missing, vectors))
+        if self._cache and len(next(iter(self._cache.values()))) != self._metadata.dimensions:
+            dimensions = len(next(iter(self._cache.values())))
             self._metadata = EmbeddingMetadata(
                 provider=self._metadata.provider,
                 model_id=self._metadata.model_id,
-                dimensions=len(vector),
+                dimensions=dimensions,
                 execution=self._metadata.execution,
                 metric=self._metadata.metric,
                 normalized=self._metadata.normalized,
             )
-        return vector
+        return [self._cache[text] for text in texts]
 
 
 class ProviderRegistry:

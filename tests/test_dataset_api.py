@@ -17,6 +17,20 @@ class Provider:
         return [1.0, 0.0, 0.0]
 
 
+class FakeReranker:
+    model_name = "cross-encoder/nli-deberta-v3-small"
+    backend = "onnx"
+
+    def warmup(self):
+        pass
+
+    def entailment_probabilities(self, pairs):
+        return [0.0] * len(pairs)
+
+    def score(self, query, candidate):
+        return 0.0
+
+
 def client(tmp_path) -> TestClient:
     registry = ProviderRegistry()
     registry.register("local", Provider())
@@ -26,7 +40,7 @@ def client(tmp_path) -> TestClient:
         admin_token="test-admin",
         operational_store=OperationalStore(tmp_path / "runtime.sqlite3"),
     )
-    return TestClient(create_app(state=state))
+    return TestClient(create_app(state=state, reranker=FakeReranker()))
 
 
 def auth() -> dict[str, str]:

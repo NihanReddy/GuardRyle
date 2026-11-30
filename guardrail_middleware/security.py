@@ -50,7 +50,7 @@ class SecurityPipeline:
         started = perf_counter()
         try:
             result = self.decision_engine.decide(text, policy)
-        except (RuntimeError, ValueError, TimeoutError):
+        except (ImportError, OSError, RuntimeError, ValueError, TimeoutError):
             failure_reason = (
                 REQUIRED_EVALUATION_UNAVAILABLE
                 if required_semantic_check

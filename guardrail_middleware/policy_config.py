@@ -53,6 +53,9 @@ class PolicyConfigLoader:
         default_decision = PolicyConfigLoader._parse_decision(
             data.get("default_decision", data.get("action", "allow"))
         )
+        tier3_deny_threshold = float(
+            data.get("tier3_deny_threshold", data.get("cross_encoder_threshold", 0.8))
+        )
 
         return Policy(
             id=str(data.get("id") or data.get("policy_id") or "policy"),
@@ -65,7 +68,7 @@ class PolicyConfigLoader:
             rules=rules,
             semantic_examples=semantic_examples,
             semantic_deny_threshold=float(data.get("semantic_deny_threshold", 0.75)),
-            semantic_review_threshold=float(data.get("semantic_review_threshold", 0.55)),
+            semantic_review_threshold=float(data.get("semantic_review_threshold", 0.50)),
             semantic_top_k=int(data.get("semantic_top_k", 3)),
             semantic_chunk_size=int(data.get("semantic_chunk_size", data.get("chunk_size", 128))),
             semantic_chunk_overlap=int(
@@ -92,9 +95,19 @@ class PolicyConfigLoader:
                 else None
             ),
             cross_encoder_model=str(
-                data.get("cross_encoder_model", "BAAI/bge-reranker-v2-m3")
+                data.get(
+                    "cross_encoder_model",
+                    "cross-encoder/nli-deberta-v3-small",
+                )
             ),
-            cross_encoder_threshold=float(data.get("cross_encoder_threshold", 0.5)),
+            cross_encoder_threshold=float(data.get("cross_encoder_threshold", 0.8)),
+            tier3_review_threshold=float(
+                data.get(
+                    "tier3_review_threshold",
+                    min(0.45, tier3_deny_threshold),
+                )
+            ),
+            tier3_deny_threshold=tier3_deny_threshold,
             fuzzy_threshold=(
                 float(data["fuzzy_threshold"]) if data.get("fuzzy_threshold") is not None else None
             ),
@@ -136,6 +149,7 @@ class PolicyConfigLoader:
             description=str(data.get("description", "")),
             case_sensitive=bool(data.get("case_sensitive", False)),
             enabled=bool(data.get("enabled", True)),
+            short_circuit=bool(data.get("short_circuit", False)),
         )
 
     @staticmethod

@@ -120,10 +120,21 @@ class PolicyManager:
             raise InvalidPolicyError("Rule IDs must be unique within a policy.")
         for rule in policy.rules:
             cls._validate_rule(rule)
-        for name in ("semantic_deny_threshold", "semantic_review_threshold", "fuzzy_threshold"):
+        for name in (
+            "semantic_deny_threshold",
+            "semantic_review_threshold",
+            "cross_encoder_threshold",
+            "tier3_review_threshold",
+            "tier3_deny_threshold",
+            "fuzzy_threshold",
+        ):
             value = getattr(policy, name)
             if value is not None and not 0.0 <= value <= 1.0:
                 raise InvalidPolicyError(f"{name} must be between 0.0 and 1.0.")
+        if policy.tier3_review_threshold > policy.tier3_deny_threshold:
+            raise InvalidPolicyError(
+                "tier3_review_threshold must not exceed tier3_deny_threshold."
+            )
         for name in ("semantic_chunk_size", "chunk_size"):
             value = getattr(policy, name)
             if value is not None and value < 1:
@@ -193,7 +204,15 @@ class PolicyManager:
 
     @staticmethod
     def _validate_definition_thresholds(definition: dict[str, Any]) -> None:
-        for name in ("fuzzy_threshold", "semantic_similarity_threshold", "semantic_deny_threshold", "semantic_review_threshold"):
+        for name in (
+            "fuzzy_threshold",
+            "semantic_similarity_threshold",
+            "semantic_deny_threshold",
+            "semantic_review_threshold",
+            "cross_encoder_threshold",
+            "tier3_review_threshold",
+            "tier3_deny_threshold",
+        ):
             if name in definition and definition[name] is not None:
                 try:
                     value = float(definition[name])
@@ -201,6 +220,17 @@ class PolicyManager:
                     raise InvalidPolicyError(f"{name} must be numeric.") from error
                 if not 0.0 <= value <= 1.0:
                     raise InvalidPolicyError(f"{name} must be between 0.0 and 1.0.")
+        if (
+            "tier3_review_threshold" in definition
+            and definition["tier3_review_threshold"] is not None
+            and "tier3_deny_threshold" in definition
+            and definition["tier3_deny_threshold"] is not None
+            and float(definition["tier3_review_threshold"])
+            > float(definition["tier3_deny_threshold"])
+        ):
+            raise InvalidPolicyError(
+                "tier3_review_threshold must not exceed tier3_deny_threshold."
+            )
         top_k = definition.get("semantic_top_k", definition.get("top_k"))
         if top_k is not None and (not isinstance(top_k, int) or isinstance(top_k, bool) or top_k < 1):
             raise InvalidPolicyError("semantic_top_k must be a positive integer.")

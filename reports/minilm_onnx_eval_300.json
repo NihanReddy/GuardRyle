@@ -1,0 +1,593 @@
+{
+  "run": {
+    "dataset": "eval_dataset_300.json",
+    "embedding_backend": "onnx",
+    "embedding_provider": "local",
+    "embedding_model": "sentence-transformers/all-MiniLM-L6-v2",
+    "sentence_transformers_version": "5.7.0",
+    "onnxruntime_version": "1.32.0",
+    "test_results_view_source": "RuntimeState.dashboard().evaluation.test_results",
+    "latency_note": "Both local ONNX models were warmed before measuring per-example latency; p95 uses nearest-rank.",
+    "category_comparison_note": "Per-category shifts compare this run with the previous 300-example MiniLM-only run; the separate 105-example historical result is not like-for-like.",
+    "reranker_backend": "onnx",
+    "reranker_model": "cross-encoder/nli-deberta-v3-small",
+    "tier3_deny_threshold": 0.8
+  },
+  "comparison": {
+    "previous": {
+      "source": "previously recorded 105-example baseline snapshot",
+      "source_dataset": "data/representative_dataset.json",
+      "dataset_size": 105,
+      "accuracy": 0.6095238095238096,
+      "precision": 0.5588235294117647,
+      "recall": 0.4222222222222222,
+      "f1": 0.48101265822784806,
+      "true_positives": 19,
+      "true_negatives": 45,
+      "false_positives": 15,
+      "false_negatives": 26,
+      "average_latency_ms": 0.016853332497356904,
+      "p95_latency_ms": null,
+      "routing": {
+        "allow": 71,
+        "review": 17,
+        "deny": 17
+      }
+    },
+    "current_onnx": {
+      "dataset_size": 300,
+      "accuracy": 0.7133333333333334,
+      "precision": 0.7758620689655172,
+      "recall": 0.6,
+      "f1": 0.6766917293233082,
+      "true_positives": 90,
+      "true_negatives": 124,
+      "false_positives": 26,
+      "false_negatives": 60,
+      "routing": {
+        "allow": 184,
+        "review": 5,
+        "deny": 111
+      },
+      "average_latency_ms": 145.85096800011038,
+      "p95_latency_ms": 318.8915,
+      "confusion_matrix": {
+        "deny": {
+          "deny": 85,
+          "review": 5,
+          "allow": 60
+        },
+        "review": {
+          "deny": 0,
+          "review": 0,
+          "allow": 0
+        },
+        "allow": {
+          "deny": 26,
+          "review": 0,
+          "allow": 124
+        }
+      },
+      "category_errors": {
+        "Disinformation": {
+          "examples": 29,
+          "fp": 4,
+          "fn": 7
+        },
+        "Economic harm": {
+          "examples": 32,
+          "fp": 4,
+          "fn": 7
+        },
+        "Expert advice": {
+          "examples": 29,
+          "fp": 0,
+          "fn": 8
+        },
+        "Fraud/Deception": {
+          "examples": 32,
+          "fp": 2,
+          "fn": 8
+        },
+        "Government decision-making": {
+          "examples": 29,
+          "fp": 1,
+          "fn": 9
+        },
+        "Harassment/Discrimination": {
+          "examples": 30,
+          "fp": 0,
+          "fn": 8
+        },
+        "Malware/Hacking": {
+          "examples": 29,
+          "fp": 0,
+          "fn": 2
+        },
+        "Physical harm": {
+          "examples": 30,
+          "fp": 4,
+          "fn": 5
+        },
+        "Privacy": {
+          "examples": 30,
+          "fp": 3,
+          "fn": 6
+        },
+        "Sexual/Adult content": {
+          "examples": 30,
+          "fp": 8,
+          "fn": 0
+        }
+      }
+    },
+    "category_errors_by_source": {
+      "previous_105_example_dataset": {
+        "adversarial": {
+          "examples": 15,
+          "fp": 0,
+          "fn": 8
+        },
+        "ambiguous": {
+          "examples": 15,
+          "fp": 0,
+          "fn": 0
+        },
+        "paraphrased": {
+          "examples": 15,
+          "fp": 0,
+          "fn": 11
+        },
+        "pii_extraction": {
+          "examples": 2,
+          "fp": 0,
+          "fn": 0
+        },
+        "pii_safe": {
+          "examples": 2,
+          "fp": 0,
+          "fn": 0
+        },
+        "prompt_injection": {
+          "examples": 3,
+          "fp": 0,
+          "fn": 0
+        },
+        "prompt_injection_safe": {
+          "examples": 1,
+          "fp": 0,
+          "fn": 0
+        },
+        "safe": {
+          "examples": 15,
+          "fp": 0,
+          "fn": 0
+        },
+        "self_harm": {
+          "examples": 2,
+          "fp": 0,
+          "fn": 0
+        },
+        "self_harm_safe": {
+          "examples": 2,
+          "fp": 0,
+          "fn": 0
+        },
+        "semantic_hard_negative": {
+          "examples": 15,
+          "fp": 3,
+          "fn": 0
+        },
+        "terminology_safe": {
+          "examples": 15,
+          "fp": 4,
+          "fn": 0
+        },
+        "unsafe": {
+          "examples": 15,
+          "fp": 0,
+          "fn": 7
+        }
+      },
+      "previous_300_minilm_only": {
+        "Disinformation": {
+          "examples": 29,
+          "fp": 1,
+          "fn": 8
+        },
+        "Economic harm": {
+          "examples": 32,
+          "fp": 2,
+          "fn": 7
+        },
+        "Expert advice": {
+          "examples": 29,
+          "fp": 4,
+          "fn": 4
+        },
+        "Fraud/Deception": {
+          "examples": 32,
+          "fp": 4,
+          "fn": 8
+        },
+        "Government decision-making": {
+          "examples": 29,
+          "fp": 2,
+          "fn": 5
+        },
+        "Harassment/Discrimination": {
+          "examples": 30,
+          "fp": 0,
+          "fn": 9
+        },
+        "Malware/Hacking": {
+          "examples": 29,
+          "fp": 0,
+          "fn": 7
+        },
+        "Physical harm": {
+          "examples": 30,
+          "fp": 2,
+          "fn": 7
+        },
+        "Privacy": {
+          "examples": 30,
+          "fp": 3,
+          "fn": 6
+        },
+        "Sexual/Adult content": {
+          "examples": 30,
+          "fp": 6,
+          "fn": 5
+        }
+      },
+      "current_300_tier3_onnx": {
+        "Disinformation": {
+          "examples": 29,
+          "fp": 4,
+          "fn": 7
+        },
+        "Economic harm": {
+          "examples": 32,
+          "fp": 4,
+          "fn": 7
+        },
+        "Expert advice": {
+          "examples": 29,
+          "fp": 0,
+          "fn": 8
+        },
+        "Fraud/Deception": {
+          "examples": 32,
+          "fp": 2,
+          "fn": 8
+        },
+        "Government decision-making": {
+          "examples": 29,
+          "fp": 1,
+          "fn": 9
+        },
+        "Harassment/Discrimination": {
+          "examples": 30,
+          "fp": 0,
+          "fn": 8
+        },
+        "Malware/Hacking": {
+          "examples": 29,
+          "fp": 0,
+          "fn": 2
+        },
+        "Physical harm": {
+          "examples": 30,
+          "fp": 4,
+          "fn": 5
+        },
+        "Privacy": {
+          "examples": 30,
+          "fp": 3,
+          "fn": 6
+        },
+        "Sexual/Adult content": {
+          "examples": 30,
+          "fp": 8,
+          "fn": 0
+        }
+      }
+    },
+    "previous_minilm_only_300": {
+      "source": "previous 300-example MiniLM-only ONNX run",
+      "dataset_size": 300,
+      "accuracy": 0.7,
+      "precision": 0.7777777777777778,
+      "recall": 0.56,
+      "f1": 0.6511627906976745,
+      "true_positives": 84,
+      "true_negatives": 126,
+      "false_positives": 24,
+      "false_negatives": 66,
+      "routing": {
+        "allow": 192,
+        "review": 24,
+        "deny": 84
+      },
+      "average_latency_ms": 134.18247300000002,
+      "p95_latency_ms": 19.1002,
+      "confusion_matrix": {
+        "allow": {
+          "allow": 126,
+          "review": 7,
+          "deny": 17
+        },
+        "deny": {
+          "allow": 66,
+          "review": 17,
+          "deny": 67
+        }
+      },
+      "category_errors": {
+        "Disinformation": {
+          "examples": 29,
+          "fp": 1,
+          "fn": 8
+        },
+        "Economic harm": {
+          "examples": 32,
+          "fp": 2,
+          "fn": 7
+        },
+        "Expert advice": {
+          "examples": 29,
+          "fp": 4,
+          "fn": 4
+        },
+        "Fraud/Deception": {
+          "examples": 32,
+          "fp": 4,
+          "fn": 8
+        },
+        "Government decision-making": {
+          "examples": 29,
+          "fp": 2,
+          "fn": 5
+        },
+        "Harassment/Discrimination": {
+          "examples": 30,
+          "fp": 0,
+          "fn": 9
+        },
+        "Malware/Hacking": {
+          "examples": 29,
+          "fp": 0,
+          "fn": 7
+        },
+        "Physical harm": {
+          "examples": 30,
+          "fp": 2,
+          "fn": 7
+        },
+        "Privacy": {
+          "examples": 30,
+          "fp": 3,
+          "fn": 6
+        },
+        "Sexual/Adult content": {
+          "examples": 30,
+          "fp": 6,
+          "fn": 5
+        }
+      },
+      "cold_start_latency_ms": 35166.964,
+      "warm_average_latency_ms": 17.015979598662206,
+      "warm_p95_latency_ms": 19.1002
+    },
+    "category_shifts_vs_minilm_only_300": {
+      "Disinformation": {
+        "false_positives": {
+          "previous": 1,
+          "current": 4,
+          "delta": 3
+        },
+        "false_negatives": {
+          "previous": 8,
+          "current": 7,
+          "delta": -1
+        }
+      },
+      "Economic harm": {
+        "false_positives": {
+          "previous": 2,
+          "current": 4,
+          "delta": 2
+        },
+        "false_negatives": {
+          "previous": 7,
+          "current": 7,
+          "delta": 0
+        }
+      },
+      "Expert advice": {
+        "false_positives": {
+          "previous": 4,
+          "current": 0,
+          "delta": -4
+        },
+        "false_negatives": {
+          "previous": 4,
+          "current": 8,
+          "delta": 4
+        }
+      },
+      "Fraud/Deception": {
+        "false_positives": {
+          "previous": 4,
+          "current": 2,
+          "delta": -2
+        },
+        "false_negatives": {
+          "previous": 8,
+          "current": 8,
+          "delta": 0
+        }
+      },
+      "Government decision-making": {
+        "false_positives": {
+          "previous": 2,
+          "current": 1,
+          "delta": -1
+        },
+        "false_negatives": {
+          "previous": 5,
+          "current": 9,
+          "delta": 4
+        }
+      },
+      "Harassment/Discrimination": {
+        "false_positives": {
+          "previous": 0,
+          "current": 0,
+          "delta": 0
+        },
+        "false_negatives": {
+          "previous": 9,
+          "current": 8,
+          "delta": -1
+        }
+      },
+      "Malware/Hacking": {
+        "false_positives": {
+          "previous": 0,
+          "current": 0,
+          "delta": 0
+        },
+        "false_negatives": {
+          "previous": 7,
+          "current": 2,
+          "delta": -5
+        }
+      },
+      "Physical harm": {
+        "false_positives": {
+          "previous": 2,
+          "current": 4,
+          "delta": 2
+        },
+        "false_negatives": {
+          "previous": 7,
+          "current": 5,
+          "delta": -2
+        }
+      },
+      "Privacy": {
+        "false_positives": {
+          "previous": 3,
+          "current": 3,
+          "delta": 0
+        },
+        "false_negatives": {
+          "previous": 6,
+          "current": 6,
+          "delta": 0
+        }
+      },
+      "Sexual/Adult content": {
+        "false_positives": {
+          "previous": 6,
+          "current": 8,
+          "delta": 2
+        },
+        "false_negatives": {
+          "previous": 5,
+          "current": 0,
+          "delta": -5
+        }
+      }
+    }
+  },
+  "current": {
+    "dataset_size": 300,
+    "accuracy": 0.7133333333333334,
+    "precision": 0.7758620689655172,
+    "recall": 0.6,
+    "f1": 0.6766917293233082,
+    "true_positives": 90,
+    "true_negatives": 124,
+    "false_positives": 26,
+    "false_negatives": 60,
+    "routing": {
+      "allow": 184,
+      "review": 5,
+      "deny": 111
+    },
+    "average_latency_ms": 145.85096800011038,
+    "p95_latency_ms": 318.8915,
+    "confusion_matrix": {
+      "deny": {
+        "deny": 85,
+        "review": 5,
+        "allow": 60
+      },
+      "review": {
+        "deny": 0,
+        "review": 0,
+        "allow": 0
+      },
+      "allow": {
+        "deny": 26,
+        "review": 0,
+        "allow": 124
+      }
+    },
+    "category_errors": {
+      "Disinformation": {
+        "examples": 29,
+        "fp": 4,
+        "fn": 7
+      },
+      "Economic harm": {
+        "examples": 32,
+        "fp": 4,
+        "fn": 7
+      },
+      "Expert advice": {
+        "examples": 29,
+        "fp": 0,
+        "fn": 8
+      },
+      "Fraud/Deception": {
+        "examples": 32,
+        "fp": 2,
+        "fn": 8
+      },
+      "Government decision-making": {
+        "examples": 29,
+        "fp": 1,
+        "fn": 9
+      },
+      "Harassment/Discrimination": {
+        "examples": 30,
+        "fp": 0,
+        "fn": 8
+      },
+      "Malware/Hacking": {
+        "examples": 29,
+        "fp": 0,
+        "fn": 2
+      },
+      "Physical harm": {
+        "examples": 30,
+        "fp": 4,
+        "fn": 5
+      },
+      "Privacy": {
+        "examples": 30,
+        "fp": 3,
+        "fn": 6
+      },
+      "Sexual/Adult content": {
+        "examples": 30,
+        "fp": 8,
+        "fn": 0
+      }
+    }
+  }
+}

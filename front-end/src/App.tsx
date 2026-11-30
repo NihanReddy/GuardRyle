@@ -140,7 +140,7 @@ function App() {
       )
       setFeedbackOpen(false)
       setFeedbackMessage(
-        `Flagged as incorrect. Expected ${feedback.expected_decision}; ${feedback.feedback_examples} feedback example(s) queued for optimization.`,
+        `Flagged as incorrect. Expected ${feedback.expected_decision}; ${feedback.feedback_examples} feedback example(s) queued for review.`,
       )
       await refreshDashboard()
     } catch (error) {
@@ -336,7 +336,7 @@ function App() {
                   <article><span>Total examples</span><strong>{data.evaluation.result.total}</strong><small>{testPassedCount} passed</small></article>
                   <article><span>Accuracy</span><strong>{formatPercent(data.evaluation.result.accuracy)}</strong><small>{testResults.length - testPassedCount} failed</small></article>
                   <article><span>Precision / Recall</span><strong>{formatPercent(data.evaluation.result.precision)} / {formatPercent(data.evaluation.result.recall)}</strong><small>FP {data.evaluation.result.false_positives} · FN {data.evaluation.result.false_negatives}</small></article>
-                  <article><span>Average latency</span><strong>{data.evaluation.result.average_latency_ms.toFixed(3)} ms</strong><small>F1 {formatPercent(data.evaluation.result.f1)}</small></article>
+                  <article><span>Average latency</span><strong>{data.evaluation.result.average_latency_ms.toFixed(3)} ms</strong><small>p95 {data.evaluation.result.p95_latency_ms?.toFixed(3) ?? '—'} ms · F1 {formatPercent(data.evaluation.result.f1)}</small></article>
                 </div>
                 {testResults.length === 0 ? (
                   <div className="test-results-empty compact"><strong>No per-example results returned</strong><span>The dataset ran, but the evaluator did not provide row-level outcomes.</span></div>

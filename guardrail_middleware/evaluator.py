@@ -9,6 +9,7 @@ from .decision_engine import DecisionEngine
 from .middleware import GuardrailMiddleware
 from .models import Decision, Policy
 from .providers import EmbeddingProvider
+from .reranker import CrossEncoderReranker
 from .semantic_engine import SemanticEngine
 
 
@@ -40,19 +41,22 @@ class GuardrailEvaluator:
         policy: Policy | None = None,
         middleware: GuardrailMiddleware | None = None,
         embedding_provider: EmbeddingProvider | None = None,
+        reranker: CrossEncoderReranker | None = None,
     ):
         self.policy = policy
         self.embedding_provider = embedding_provider
+        self.reranker = reranker
         self.middleware = middleware or self._middleware(policy)
 
     def _middleware(self, policy: Policy | None) -> GuardrailMiddleware:
-        if self.embedding_provider is None:
+        if self.embedding_provider is None and self.reranker is None:
             return GuardrailMiddleware(policy=policy)
         return GuardrailMiddleware(
             policy=policy,
             decision_engine=DecisionEngine(
                 semantic_engine=SemanticEngine(
                     self.embedding_provider,
+                    self.reranker,
                 )
             ),
         )
@@ -150,7 +154,7 @@ class GuardrailEvaluator:
     def _evaluate_single_example(self, example: Any, policy: Policy | None) -> str:
         if policy is None:
             return "allow"
-        middleware = GuardrailMiddleware(policy=policy)
+        middleware = self._middleware(policy)
         result = middleware.evaluate(example.text, policy)
         return result.decision.value
 
@@ -199,6 +203,13 @@ class GuardrailEvaluator:
 
             label_positive = example.expected_decision == "deny"
             prediction_positive = result.decision in {Decision.DENY, Decision.REVIEW}
+            semantic_result = result.metadata.get("semantic_result")
+            semantic_metadata = getattr(semantic_result, "metadata", {})
+            evaluation_tier = (
+                "Tier 3 NLI"
+                if isinstance(semantic_metadata, dict) and "cross_encoder" in semantic_metadata
+                else str(example.metadata.get("tier", example.category))
+            )
 
             if label_positive and prediction_positive:
                 true_positives += 1
@@ -219,7 +230,7 @@ class GuardrailEvaluator:
                     "decision": result.decision.value,
                     "prediction_positive": prediction_positive,
                     "latency_ms": round(latency_ms, 4),
-                    "tier": str(example.metadata.get("tier", example.category)),
+                    "tier": evaluation_tier,
                     "metadata": dict(example.metadata),
                 }
             )

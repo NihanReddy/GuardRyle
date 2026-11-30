@@ -25,10 +25,12 @@ def _decision_counts(confusion_matrix: dict[str, dict[str, int]]) -> dict[str, i
 
 def build_payload() -> dict[str, Any]:
     policy = _read_json(ROOT / "policy.json")
-    dataset = _read_json(ROOT / "data" / "representative_dataset.json")
     report = _read_json(ROOT / "reports" / "rules_vs_semantic_comparison.json")
     strategy = report["strategies"]["rules_plus_semantic"]
-    examples = {example["id"]: example for example in dataset["examples"]}
+    dataset_path = report.get("dataset_path", "data/representative_dataset.json")
+    dataset = _read_json(ROOT / dataset_path)
+    dataset_examples = dataset.get("examples", dataset.get("dataset", []))
+    examples = {example["id"]: example for example in dataset_examples}
 
     findings = []
     for kind, cases in (
@@ -41,8 +43,8 @@ def build_payload() -> dict[str, Any]:
                 {
                     "id": case["id"],
                     "prompt": case["text"],
-                    "category": source.get("category", "uncategorized"),
-                    "policy": source.get("policy", "general"),
+                    "category": case.get("category", source.get("category", "uncategorized")),
+                    "policy": case.get("policy", source.get("policy", "general")),
                     "expected": case["expected_decision"],
                     "observed": case["decision"],
                     "kind": kind,
@@ -54,7 +56,7 @@ def build_payload() -> dict[str, Any]:
     return {
         "source": {
             "policy": "policy.json",
-            "dataset": "data/representative_dataset.json",
+            "dataset": dataset_path,
             "report": "reports/rules_vs_semantic_comparison.json",
         },
         "policy": {
@@ -73,8 +75,23 @@ def build_payload() -> dict[str, Any]:
         "evaluation": {
             "strategy": "rules_plus_semantic",
             "metrics": {
-                key: strategy[key]
-                for key in ("accuracy", "precision", "recall", "f1", "average_latency_ms", "false_positives", "false_negatives")
+                key: (
+                    strategy.get(key)
+                    if key == "p95_latency_ms"
+                    else strategy[key]
+                )
+                for key in (
+                    "accuracy",
+                    "precision",
+                    "recall",
+                    "f1",
+                    "average_latency_ms",
+                    "p95_latency_ms",
+                    "true_positives",
+                    "true_negatives",
+                    "false_positives",
+                    "false_negatives",
+                )
             },
             "decisionCounts": _decision_counts(strategy["confusion_matrix"]),
             "confusionMatrix": strategy["confusion_matrix"],

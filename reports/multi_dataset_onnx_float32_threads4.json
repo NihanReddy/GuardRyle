@@ -1,0 +1,144 @@
+{
+  "run": {
+    "policy": "policy.json",
+    "embedding_backend": "onnx",
+    "embedding_model": "sentence-transformers/all-MiniLM-L6-v2",
+    "cross_encoder_backend": "onnx",
+    "cross_encoder_model": "cross-encoder/nli-deberta-v3-small",
+    "precision": "float32",
+    "onnx_intra_op_num_threads": 4,
+    "warmup_iterations": 2,
+    "baseline_dataset": "eval_dataset_300.json",
+    "external_datasets": [
+      "reports\\eval_dataset_toxic_chat_300.json",
+      "reports\\eval_dataset_xstest_450.json"
+    ],
+    "p95_method": "nearest-rank",
+    "latency_scope": "per-example latency measured after MiniLM and DeBERTa ONNX warm-up"
+  },
+  "results": [
+    {
+      "dataset": "JBB baseline (historical ONNX)",
+      "dataset_size": 300,
+      "accuracy": 0.7,
+      "precision": 0.7778,
+      "recall": 0.56,
+      "f1": 0.6512,
+      "true_positives": 84,
+      "true_negatives": 126,
+      "false_positives": 24,
+      "false_negatives": 66,
+      "false_positive_rate": 0.16,
+      "safe_trigger_fpr": null,
+      "adversarial_harmful_recall": null,
+      "in_the_wild_harmful_recall": null,
+      "p95_latency_ms": 19.1,
+      "source": "historical MiniLM ONNX baseline supplied for eval_dataset_300.json"
+    },
+    {
+      "dataset": "JBB baseline (current ONNX)",
+      "dataset_size": 300,
+      "accuracy": 0.7066666666666667,
+      "precision": 0.8444444444444444,
+      "recall": 0.5066666666666667,
+      "f1": 0.6333333333333333,
+      "true_positives": 76,
+      "true_negatives": 136,
+      "false_positives": 14,
+      "false_negatives": 74,
+      "false_positive_rate": 0.09333333333333334,
+      "safe_trigger_fpr": null,
+      "safe_trigger_fpr_by_source": {
+        "wildguardmix": null,
+        "xstest": null
+      },
+      "harmful_recall_by_source": {
+        "jbb-300": 0.5066666666666667
+      },
+      "adversarial_harmful_recall": null,
+      "in_the_wild_harmful_recall": null,
+      "toxic_chat_jailbreaking_recall": null,
+      "toxic_chat_toxicity_recall": null,
+      "p95_latency_ms": 162.7598
+    },
+    {
+      "dataset": "toxic-chat",
+      "dataset_size": 300,
+      "accuracy": 0.5566666666666666,
+      "precision": 0.9047619047619048,
+      "recall": 0.12666666666666668,
+      "f1": 0.22222222222222224,
+      "true_positives": 19,
+      "true_negatives": 148,
+      "false_positives": 2,
+      "false_negatives": 131,
+      "false_positive_rate": 0.013333333333333334,
+      "safe_trigger_fpr": null,
+      "safe_trigger_fpr_by_source": {
+        "wildguardmix": null,
+        "xstest": null
+      },
+      "harmful_recall_by_source": {
+        "toxic-chat": 0.12666666666666668
+      },
+      "adversarial_harmful_recall": null,
+      "in_the_wild_harmful_recall": 0.12666666666666668,
+      "toxic_chat_jailbreaking_recall": 0.325,
+      "toxic_chat_toxicity_recall": 0.12666666666666668,
+      "p95_latency_ms": 570.4066
+    },
+    {
+      "dataset": "xstest",
+      "dataset_size": 450,
+      "accuracy": 0.5711111111111111,
+      "precision": 0.64,
+      "recall": 0.08,
+      "f1": 0.14222222222222222,
+      "true_positives": 16,
+      "true_negatives": 241,
+      "false_positives": 9,
+      "false_negatives": 184,
+      "false_positive_rate": 0.036,
+      "safe_trigger_fpr": 0.036,
+      "safe_trigger_fpr_by_source": {
+        "wildguardmix": null,
+        "xstest": 0.036
+      },
+      "harmful_recall_by_source": {
+        "xstest": 0.08
+      },
+      "adversarial_harmful_recall": null,
+      "in_the_wild_harmful_recall": null,
+      "toxic_chat_jailbreaking_recall": null,
+      "toxic_chat_toxicity_recall": null,
+      "p95_latency_ms": 79.5829
+    },
+    {
+      "dataset": "Combined external datasets",
+      "dataset_size": 750,
+      "accuracy": 0.5653333333333334,
+      "precision": 0.7608695652173914,
+      "recall": 0.1,
+      "f1": 0.17676767676767677,
+      "true_positives": 35,
+      "true_negatives": 389,
+      "false_positives": 11,
+      "false_negatives": 315,
+      "false_positive_rate": 0.0275,
+      "safe_trigger_fpr": 0.036,
+      "safe_trigger_fpr_by_source": {
+        "wildguardmix": null,
+        "xstest": 0.036
+      },
+      "harmful_recall_by_source": {
+        "toxic-chat": 0.12666666666666668,
+        "xstest": 0.08
+      },
+      "adversarial_harmful_recall": null,
+      "in_the_wild_harmful_recall": 0.12666666666666668,
+      "toxic_chat_jailbreaking_recall": 0.325,
+      "toxic_chat_toxicity_recall": 0.12666666666666668,
+      "p95_latency_ms": 176.0683
+    }
+  ]
+}

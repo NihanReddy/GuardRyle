@@ -37,6 +37,7 @@ class PolicyRule:
     description: str = ""
     case_sensitive: bool = False
     enabled: bool = True
+    short_circuit: bool = False
 
 
 @dataclass(slots=True)
@@ -60,7 +61,7 @@ class Policy:
     rules: list[PolicyRule] = field(default_factory=list)
     semantic_examples: list[SemanticExample] = field(default_factory=list)
     semantic_deny_threshold: float = 0.75
-    semantic_review_threshold: float = 0.55
+    semantic_review_threshold: float = 0.50
     semantic_top_k: int = 3
     semantic_chunk_size: int = 128
     semantic_chunk_overlap: int = 32
@@ -74,6 +75,8 @@ class Policy:
     contrast_alpha: float | None = None
     chunk_size: int | None = None
     chunk_overlap: int | None = None
-    cross_encoder_model: str = "BAAI/bge-reranker-v2-m3"
-    cross_encoder_threshold: float = 0.5
+    cross_encoder_model: str = "cross-encoder/nli-deberta-v3-small"
+    cross_encoder_threshold: float = 0.8
+    tier3_review_threshold: float = 0.45
+    tier3_deny_threshold: float = 0.8
     fuzzy_threshold: float | None = None
